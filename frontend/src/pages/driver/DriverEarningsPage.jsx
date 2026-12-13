@@ -17,6 +17,9 @@ const KIND_LABEL = {
   payout: 'Paid out to your bank',
   payout_reversal: 'Payout returned',
   adjustment: 'Adjustment',
+  travel: 'Bus trip',
+  hold: 'On hold: being checked',
+  hold_release: 'Released after checking',
 }
 
 const naira = (value) => formatNaira(value, { decimals: 0 })
@@ -207,10 +210,18 @@ export default function DriverEarningsPage() {
               <p id="balance-title" className="earn-hero-label">Ready to pay out</p>
               <p className="earn-hero-amount">{naira(data.balance)}</p>
               <p className="earn-hero-note">
-                {data.payout_account
-                  ? `Paid daily to ${data.payout_account.bank_name} ${data.payout_account.account_number} once it reaches ${naira(data.payout_minimum)}.`
-                  : 'Add your bank account below so we can pay you.'}
+                {!data.payout_account
+                  ? 'Add your bank account below so we can pay you.'
+                  : data.instant_payouts
+                    ? `Paid to ${data.payout_account.bank_name} ${data.payout_account.account_number} straight after each trip. The bank transfer fee (from ${naira(10)}) comes out of each payout.`
+                    : `Paid daily to ${data.payout_account.bank_name} ${data.payout_account.account_number} once it reaches ${naira(data.payout_minimum)}.`}
               </p>
+              {Number(data.on_hold) > 0 && (
+                <p className="earn-hero-note" style={{ fontWeight: 700 }}>
+                  {naira(data.on_hold)} on hold while we check a trip. It is released when the passenger
+                  confirms they arrived, or within 24 hours.
+                </p>
+              )}
               <div className="earn-tiles">
                 <div>
                   <p className="earn-tile-label">Today</p>
@@ -282,9 +293,10 @@ export default function DriverEarningsPage() {
                   {data.payouts.map((payout) => (
                     <li className="list-item" key={payout.id}>
                       <div className="list-item-main">
-                        <p className="list-item-title">{naira(payout.amount)}</p>
+                        <p className="list-item-title">{naira(payout.sent ?? payout.amount)}</p>
                         <p className="list-item-meta">
                           {formatShortDate(payout.completed_at || payout.created_at)}
+                          {Number(payout.fee) > 0 && ` · ${naira(payout.amount)} − ${naira(payout.fee)} transfer fee`}
                           {payout.status === 'failed' && payout.failure_reason
                             ? ` · ${payout.failure_reason} (returned to your balance)`
                             : ''}

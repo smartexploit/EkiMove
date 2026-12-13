@@ -221,6 +221,14 @@ class Ride(Base):
     # Deliveries: the recipient gives this code to the driver at drop-off.
     delivery_code: Mapped[str | None] = mapped_column(String(4), nullable=True)
     passenger_chat_read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # How the completion checked out: "ok", "held" (earning held for
+    # review), "released" or "reversed"; why, and how far from the drop-off.
+    completion_check: Mapped[str | None] = mapped_column(String(12), nullable=True, index=True)
+    completion_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    completion_distance_m: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # The passenger's answer to "Have you arrived?" (None = not answered).
+    passenger_arrived: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    passenger_answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     driver_chat_read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
@@ -322,6 +330,8 @@ class DriverPayout(Base):
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     # "paystack" (automatic transfer) or "manual" (sent by staff).
     method: Mapped[str] = mapped_column(String(16), default="manual", nullable=False)
+    # Paystack's transfer fee, paid by the driver: the bank receives amount - fee.
+    fee: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"), server_default="0", nullable=False)
     status: Mapped[str] = mapped_column(String(16), default="queued", nullable=False, index=True)
     reference: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     transfer_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -338,12 +348,15 @@ class EarningEntry(Base):
     trip / cancellation_fee: credit of the fare (or fee) minus commission.
     payout: debit when a payout is created; payout_reversal: credit back
     if that payout fails.
+    hold: debit that holds back a trip's earning whose completion needs
+    checking; hold_release: credit that releases it once cleared.
     """
 
     __tablename__ = "earning_entries"
     __table_args__ = (
         CheckConstraint(
-            "kind IN ('trip', 'cancellation_fee', 'payout', 'payout_reversal', 'adjustment', 'travel')",
+            "kind IN ('trip', 'cancellation_fee', 'payout', 'payout_reversal', 'adjustment', 'travel', "
+            "'hold', 'hold_release')",
             name="ck_earning_entries_kind",
         ),
         UniqueConstraint("ride_id", "kind", name="uq_earning_entries_ride_kind"),

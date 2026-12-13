@@ -32,3 +32,9 @@ export function markPayoutFailed(id, reason) {
     body: JSON.stringify({ reason: reason.trim() }),
   })
 }
+
+export const listTripHolds = () => apiRequest('/api/v1/admin/trip-holds')
+export const releaseTripHold = (rideId, note) =>
+  apiRequest(`/api/v1/admin/trip-holds/${rideId}/release`, { method: 'POST', body: JSON.stringify({ note }) })
+export const reverseTripHold = (rideId, note) =>
+  apiRequest(`/api/v1/admin/trip-holds/${rideId}/reverse`, { method: 'POST', body: JSON.stringify({ note }) })

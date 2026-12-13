@@ -273,13 +273,13 @@ export default function DriverTripsPage() {
     setNotice('')
 
     try {
-      await apiRequest(`/api/v1/driver/rides/${ride.id}/status`, {
+      const result = await apiRequest(`/api/v1/driver/rides/${ride.id}/status`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(status === 'in_progress' ? { status, pickup_pin: pin }
           : status === 'completed' && ride.delivery?.code_required ? { status, delivery_code: code } : { status }),
       })
-      setNotice(`Trip #${ride.id} updated: ${statusLabels[status]}.`)
+      setNotice(result?.message ? `Trip #${ride.id}: ${result.message}` : `Trip #${ride.id} updated: ${statusLabels[status]}.`)
       refresh()
     } catch (err) {
       setError(err.message || 'Unable to update trip status.')

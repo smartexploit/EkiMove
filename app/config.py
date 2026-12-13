@@ -151,6 +151,11 @@ class Settings(BaseSettings):
     commission_percent: float = 10.0
     # Balances below this are carried to the next payout run.
     payout_minimum: int = 500
+    # Drivers of these vehicle types are paid straight after each confirmed trip
+    # (with automatic Paystack transfers); everyone else in the daily payout.
+    instant_payout_vehicle_types: str = "car,standard"
+    # Check where and how fast a trip was completed before the driver is paid.
+    completion_checks_enabled: bool = True
     # Send payouts automatically with Paystack Transfers (needs
     # PAYSTACK_SECRET_KEY and transfers enabled, with OTP turned off, on the
     # Paystack account). When off, payouts are queued for staff to send.

@@ -39,6 +39,7 @@ from app.models import (
     Ride,
     RideRequest,
     User,
+    Vehicle,
 )
 
 logger = logging.getLogger(__name__)
@@ -172,6 +173,17 @@ def _ensure_recipient(db: Session, account: DriverPayoutAccount) -> str:
     return code
 
 
+def transfer_fee(amount) -> Decimal:
+    """Paystack's charge for sending this amount to a Nigerian bank, paid by
+    the driver: N10 up to N5,000, N25 up to N50,000, N50 above, plus N50
+    stamp duty from N10,000."""
+    amount = money(amount)
+    fee = Decimal(10) if amount <= 5000 else Decimal(25) if amount <= 50000 else Decimal(50)
+    if amount >= 10000:
+        fee += Decimal(50)
+    return money(fee)
+
+
 def _send_transfer(db: Session, account: DriverPayoutAccount, payout: DriverPayout, amount: Decimal) -> dict:
     """Send one Paystack transfer. A saved recipient Paystack no longer
     accepts (e.g. made before the account changed, or under an old key) is
@@ -189,8 +201,71 @@ def _send_transfer(db: Session, account: DriverPayoutAccount, payout: DriverPayo
         return _paystack("POST", "/transfer", {**payload, "recipient": _ensure_recipient(db, account)})
 
 
+def _pay_driver(db: Session, driver_id: int, minimum: Decimal, automatic: bool, actor_id: int | None,
+                summary: dict) -> DriverPayout | None:
+    """Pay one driver's whole available balance, if it is at least ``minimum``."""
+    # Lock this driver and read the balance again, so two payout runs at
+    # once (the daily job, "Pay drivers now" and an instant payout) can't pay
+    # it twice: the second waits here, then sees the balance already paid out.
+    db.execute(select(Driver.id).where(Driver.id == driver_id).with_for_update())
+    balance = money(db.scalar(select(func.sum(EarningEntry.amount)).where(EarningEntry.driver_id == driver_id)))
+    if balance < minimum or balance <= 0:
+        db.rollback()
+        return None
+    account = db.scalar(select(DriverPayoutAccount).where(DriverPayoutAccount.driver_id == driver_id))
+    if account is None:
+        db.rollback()  # release the lock
+        summary["skipped_no_account"] += 1
+        return None
+
+    method = "paystack" if automatic and account.verified else "manual"
+    fee = transfer_fee(balance) if method == "paystack" else Decimal("0.00")
+    if balance - fee <= 0:
+        db.rollback()
+        return None
+    payout = DriverPayout(
+        driver_id=driver_id, amount=balance, fee=fee, method=method,
+        status="queued", reference=_new_reference(), created_by_user_id=actor_id,
+    )
+    db.add(payout)
+    db.flush()
+    db.add(EarningEntry(driver_id=driver_id, kind="payout", payout_id=payout.id, amount=-balance,
+                        note=f"Payout {payout.reference}"))
+    _audit(db, actor_id, "payout.created", "driver_payout", payout.id,
+           f"NGN {balance} for driver {driver_id} (transfer fee NGN {fee}).")
+    # Commit the debit before any money moves, so a crash can never
+    # leave a sent transfer without its ledger entry.
+    db.commit()
+    summary["created"] += 1
+
+    if payout.method == "paystack":
+        try:
+            data = _send_transfer(db, account, payout, balance - fee)
+            payout.transfer_code = data.get("transfer_code")
+            if data.get("status") == "success":
+                _mark_paid(db, payout, payout.reference, actor_id)
+            elif data.get("status") in ("failed", "reversed"):
+                _fail_payout(db, payout, "Paystack could not send this transfer.", actor_id)
+            else:  # pending / received / otp: settled by webhook
+                payout.status = "processing"
+        except PaystackError as exc:
+            _fail_payout(db, payout, str(exc), actor_id)
+        db.commit()
+
+    summary[payout.status] = summary.get(payout.status, 0) + 1
+    return payout
+
+
+def _new_summary(automatic: bool) -> dict:
+    return {"automatic": automatic, "created": 0, "paid": 0, "processing": 0,
+            "queued": 0, "failed": 0, "skipped_no_account": 0, "total": "0.00"}
+
+
 def run_payouts(db: Session, actor_id: int | None) -> dict:
     """Create a payout for every driver whose balance is due."""
+    from app.trip_checks import release_due_holds  # avoid an import cycle
+
+    release_due_holds(db)
     minimum = money(settings.payout_minimum)
     automatic = payouts_automatic()
     balances = db.execute(
@@ -198,61 +273,39 @@ def run_payouts(db: Session, actor_id: int | None) -> dict:
         .group_by(EarningEntry.driver_id)
     ).all()
 
-    summary = {"automatic": automatic, "created": 0, "paid": 0, "processing": 0,
-               "queued": 0, "failed": 0, "skipped_no_account": 0, "total": "0.00"}
+    summary = _new_summary(automatic)
     total = Decimal("0.00")
-
     for driver_id, raw_balance in balances:
         if money(raw_balance) < minimum:
             continue
-        # Lock this driver and read the balance again, so two payout runs at
-        # once (the daily job and "Pay drivers now") can't pay it twice: the
-        # second waits here, then sees the balance already paid out.
-        db.execute(select(Driver.id).where(Driver.id == driver_id).with_for_update())
-        balance = money(db.scalar(select(func.sum(EarningEntry.amount)).where(EarningEntry.driver_id == driver_id)))
-        if balance < minimum or balance <= 0:
-            db.rollback()
-            continue
-        account = db.scalar(select(DriverPayoutAccount).where(DriverPayoutAccount.driver_id == driver_id))
-        if account is None:
-            db.rollback()  # release the lock
-            summary["skipped_no_account"] += 1
-            continue
-
-        payout = DriverPayout(
-            driver_id=driver_id, amount=balance,
-            method="paystack" if automatic and account.verified else "manual",
-            status="queued", reference=_new_reference(), created_by_user_id=actor_id,
-        )
-        db.add(payout)
-        db.flush()
-        db.add(EarningEntry(driver_id=driver_id, kind="payout", payout_id=payout.id, amount=-balance,
-                            note=f"Payout {payout.reference}"))
-        _audit(db, actor_id, "payout.created", "driver_payout", payout.id, f"NGN {balance} for driver {driver_id}.")
-        # Commit the debit before any money moves, so a crash can never
-        # leave a sent transfer without its ledger entry.
-        db.commit()
-        summary["created"] += 1
-        total += balance
-
-        if payout.method == "paystack":
-            try:
-                data = _send_transfer(db, account, payout, balance)
-                payout.transfer_code = data.get("transfer_code")
-                if data.get("status") == "success":
-                    _mark_paid(db, payout, payout.reference, actor_id)
-                elif data.get("status") in ("failed", "reversed"):
-                    _fail_payout(db, payout, "Paystack could not send this transfer.", actor_id)
-                else:  # pending / received / otp: settled by webhook
-                    payout.status = "processing"
-            except PaystackError as exc:
-                _fail_payout(db, payout, str(exc), actor_id)
-            db.commit()
-
-        summary[payout.status] = summary.get(payout.status, 0) + 1
-
+        payout = _pay_driver(db, driver_id, minimum, automatic, actor_id, summary)
+        if payout is not None:
+            total += money(payout.amount)
     summary["total"] = str(total)
     return summary
+
+
+# Instant payouts: smallest balance worth a transfer once its fee is taken.
+INSTANT_PAYOUT_MINIMUM = Decimal("100.00")
+
+
+def instant_payout_vehicle_types() -> set[str]:
+    return {v.strip() for v in (settings.instant_payout_vehicle_types or "").split(",") if v.strip()}
+
+
+def pay_driver_now(bind, driver_id: int) -> None:
+    """Pay one driver's balance straight after a confirmed trip.
+
+    Runs after the response is sent, in its own session. Only with automatic
+    (Paystack) transfers: otherwise the money waits for the daily payout."""
+    if not payouts_automatic():
+        return
+    with Session(bind=bind) as db:
+        try:
+            _pay_driver(db, driver_id, INSTANT_PAYOUT_MINIMUM, True, None, _new_summary(True))
+        except Exception:  # the daily payout picks up anything left behind
+            db.rollback()
+            logger.exception("Instant payout for driver %s failed", driver_id)
 
 
 def handle_transfer_event(db: Session, event: dict) -> dict:
@@ -311,6 +364,8 @@ def _payout_result(payout: DriverPayout) -> dict:
     return {
         "id": payout.id,
         "amount": str(payout.amount),
+        "fee": str(money(payout.fee)),
+        "sent": str(money(payout.amount) - money(payout.fee)),
         "status": payout.status,
         "method": payout.method,
         "reference": payout.reference,
@@ -343,7 +398,10 @@ def ride_earning_preview(db: Session, ride: Ride) -> dict:
 
 @router.get("/driver/earnings")
 def driver_earnings(current_user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    from app.trip_checks import release_due_holds  # avoid an import cycle
+
     driver = _current_driver(current_user, db)
+    release_due_holds(db)
     entries = db.scalars(
         select(EarningEntry).where(EarningEntry.driver_id == driver.id)
         .order_by(EarningEntry.created_at.desc(), EarningEntry.id.desc()).limit(60)
@@ -373,6 +431,11 @@ def driver_earnings(current_user: User = Depends(get_current_user), db: Session 
         select(DriverPayout).where(DriverPayout.driver_id == driver.id).order_by(DriverPayout.id.desc()).limit(20)
     ).all()
     account = db.scalar(select(DriverPayoutAccount).where(DriverPayoutAccount.driver_id == driver.id))
+    held_total = db.scalar(
+        select(func.coalesce(func.sum(EarningEntry.amount), 0))
+        .join(Ride, Ride.id == EarningEntry.ride_id)
+        .where(EarningEntry.driver_id == driver.id, EarningEntry.kind == "hold", Ride.completion_check == "held"))
+    on_hold = money(-(held_total or 0))
 
     return {
         "currency": "NGN",
@@ -380,6 +443,10 @@ def driver_earnings(current_user: User = Depends(get_current_user), db: Session 
         "payout_minimum": str(money(settings.payout_minimum)),
         "payouts_automatic": payouts_automatic(),
         "balance": str(driver_balance(db, driver.id)),
+        "on_hold": str(on_hold),
+        "instant_payouts": payouts_automatic() and bool(db.scalar(
+            select(Vehicle.id).where(Vehicle.driver_id == driver.id, Vehicle.is_approved.is_(True),
+                                     Vehicle.vehicle_type.in_(instant_payout_vehicle_types())).limit(1))),
         "today": str(total_since(day_start)),
         "this_week": str(total_since(week_start)),
         "lifetime": str(money(sum((Decimal(e.amount) for e in credits), Decimal(0)))),

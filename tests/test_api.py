@@ -17,7 +17,7 @@ from app.database import Base, get_db
 import app.main as main_module
 import app.driver_applications as driver_applications_module
 from app.main import app
-from app.models import (AuditLog, Driver, EarningEntry, Fare, Payment, Place, PlaceFare, Ride, RideRequest, ServiceArea, TravelBooking, TravelPayment, User, Vehicle, Zone)
+from app.models import (AuditLog, Driver, EarningEntry, Fare, Incident, Payment, Place, PlaceFare, Ride, RideRequest, ServiceArea, TravelBooking, TravelPayment, User, Vehicle, Zone)
 
 
 @pytest.fixture()
@@ -152,6 +152,9 @@ def bypass_redis_rate_limiter_in_tests(monkeypatch):
     rate_limit_module.reset_memory_counters()
     monkeypatch.setattr(settings, "geocoding_enabled", False)  # no map lookups in tests
     monkeypatch.setattr(settings, "call_ring_repeat_seconds", 0)  # no background ring threads
+    # Trips in tests finish seconds after they start; the completion checks
+    # have their own tests, which switch them back on.
+    monkeypatch.setattr(settings, "completion_checks_enabled", False)
     monkeypatch.setattr(settings, "redis_url", None)
     monkeypatch.setattr(settings, "redis_host", None)
     monkeypatch.setattr(
@@ -3401,7 +3404,9 @@ def test_automatic_payout_with_paystack_transfers(client, paystack, monkeypatch)
     summary = client.post("/api/v1/admin/payouts/run", headers=admin_headers).json()
     assert summary["automatic"] is True and summary["processing"] == 1
     transfer = paystack.transfers[0]
-    assert transfer["amount"] == int(net * 100) and transfer["recipient"] == "RCP_test1"
+    from app.earnings import transfer_fee
+    # The driver pays Paystack's transfer fee.
+    assert transfer["amount"] == int((net - transfer_fee(net)) * 100) and transfer["recipient"] == "RCP_test1"
     reference = transfer["reference"]
     assert 16 <= len(reference) <= 50
 
@@ -8850,3 +8855,201 @@ def test_new_card_checkout_waits_when_interswitch_cant_check_the_last_one(client
     monkeypatch.setattr(interswitch_module.requests, "get", down)
     again = client.post(url, headers=student, json={"customer_email": "ada@example.com"})
     assert again.status_code == 503 and "pay by bank transfer" in again.json()["detail"]
+
+
+# --- Trip completion checks, held earnings and instant payouts ---
+
+def _start_paid_ride(client):
+    passenger_headers, admin_headers, request_id = create_assigned_ride(client)
+    ride_id = get_ride_id_from_request(client, request_id, passenger_headers)
+    fare = _ride_fare(client, passenger_headers, request_id)
+    _confirm_payment(client, passenger_headers, admin_headers, ride_id)
+    driver_headers = login(client, *DRIVER_LOGIN)
+    for status_value in ("driver_arriving", "in_progress"):
+        body = {"status": status_value}
+        if status_value == "in_progress":
+            body["pickup_pin"] = ride_pin(client, ride_id)
+        assert client.patch(f"/api/v1/driver/rides/{ride_id}/status", json=body,
+                            headers=driver_headers).status_code == 200
+    net = fare - (fare * Decimal("0.10")).quantize(Decimal("0.01"))
+    return passenger_headers, driver_headers, admin_headers, ride_id, net
+
+
+def _drive_to_drop_off(client, ride_id, minutes=20, metres_away=0):
+    """Pretend the trip started `minutes` ago and the driver is now at the drop-off."""
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    from app.points import request_point
+
+    with session_for(client) as db:
+        ride = db.get(Ride, ride_id)
+        ride.started_at = _dt.now(_tz.utc) - _td(minutes=minutes)
+        request = db.get(RideRequest, ride.request_id)
+        place = db.get(Place, request.destination_place_id) if request.destination_place_id else None
+        if place is not None and place.latitude is None:  # test places have no map position
+            place.latitude, place.longitude = 7.6236, 5.2210
+            db.flush()
+        if place is None and request.destination_latitude is None:
+            request.destination_latitude, request.destination_longitude = 7.6236, 5.2210
+            db.flush()
+        target = request_point(db, request, "destination")
+        driver = db.get(Driver, ride.driver_id)
+        driver.last_latitude = target["latitude"] + metres_away / 111_000
+        driver.last_longitude = target["longitude"]
+        driver.location_updated_at = _dt.now(_tz.utc)
+        db.commit()
+
+
+def _complete(client, driver_headers, ride_id):
+    response = client.patch(f"/api/v1/driver/rides/{ride_id}/status", json={"status": "completed"},
+                            headers=driver_headers)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+@pytest.fixture
+def checks_on(monkeypatch, no_paystack):
+    monkeypatch.setattr(settings, "completion_checks_enabled", True)
+
+
+def test_instant_completion_is_held_until_the_passenger_confirms(client, checks_on):
+    passenger_headers, driver_headers, admin_headers, ride_id, net = _start_paid_ride(client)
+    done = _complete(client, driver_headers, ride_id)
+    assert done["completion_check"] == "held" and "on hold" in done["message"]
+
+    earnings = client.get("/api/v1/driver/earnings", headers=driver_headers).json()
+    assert earnings["balance"] == "0.00" and earnings["on_hold"] == f"{net:.2f}"
+    assert earnings["lifetime"] == f"{net:.2f}"  # still counted as earned
+    holds = client.get("/api/v1/admin/trip-holds", headers=admin_headers).json()["holds"]
+    assert [h["ride_id"] for h in holds] == [ride_id] and "seconds after starting" in holds[0]["note"]
+    # Held money is not paid out.
+    _set_manual_account(client, driver_headers)
+    assert client.post("/api/v1/admin/payouts/run", headers=admin_headers).json()["created"] == 0
+
+    view = client.get(f"/api/v1/rides/{ride_id}/tracking", headers=passenger_headers).json()
+    assert view["ask_arrival"] is True
+    answer = client.post(f"/api/v1/rides/{ride_id}/arrival", json={"arrived": True}, headers=passenger_headers)
+    assert answer.status_code == 200, answer.text
+    earnings = client.get("/api/v1/driver/earnings", headers=driver_headers).json()
+    assert earnings["balance"] == f"{net:.2f}" and earnings["on_hold"] == "0.00"
+    assert client.post(f"/api/v1/rides/{ride_id}/arrival", json={"arrived": True},
+                       headers=passenger_headers).status_code == 409
+    assert client.get("/api/v1/admin/trip-holds", headers=admin_headers).json()["holds"] == []
+
+
+def test_completion_at_the_drop_off_after_a_real_trip_is_ok(client, checks_on):
+    _, driver_headers, _, ride_id, net = _start_paid_ride(client)
+    _drive_to_drop_off(client, ride_id)
+    done = _complete(client, driver_headers, ride_id)
+    assert done["completion_check"] == "ok"
+    assert client.get("/api/v1/driver/earnings", headers=driver_headers).json()["balance"] == f"{net:.2f}"
+
+
+def test_completion_far_from_the_drop_off_is_held(client, checks_on):
+    _, driver_headers, admin_headers, ride_id, _ = _start_paid_ride(client)
+    _drive_to_drop_off(client, ride_id, metres_away=3000)
+    assert _complete(client, driver_headers, ride_id)["completion_check"] == "held"
+    hold = client.get("/api/v1/admin/trip-holds", headers=admin_headers).json()["holds"][0]
+    assert "from the drop-off" in hold["note"] and hold["distance_m"] > 2500
+
+
+def test_passenger_who_did_not_arrive_opens_a_case_and_staff_decide(client, checks_on):
+    passenger_headers, driver_headers, admin_headers, ride_id, net = _start_paid_ride(client)
+    _drive_to_drop_off(client, ride_id)
+    assert _complete(client, driver_headers, ride_id)["completion_check"] == "ok"
+    answer = client.post(f"/api/v1/rides/{ride_id}/arrival", json={"arrived": False, "note": "Dropped me halfway"},
+                         headers=passenger_headers)
+    assert answer.status_code == 200, answer.text
+    earnings = client.get("/api/v1/driver/earnings", headers=driver_headers).json()
+    assert earnings["balance"] == "0.00" and earnings["on_hold"] == f"{net:.2f}"
+    with session_for(client) as db:
+        incident = db.scalar(select(Incident).where(Incident.ride_id == ride_id))
+        assert incident is not None and "halfway" in incident.description
+        # A dispute is never released automatically.
+        from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+        db.get(Ride, ride_id).completed_at = _dt.now(_tz.utc) - _td(hours=30)
+        db.commit()
+    assert client.get("/api/v1/driver/earnings", headers=driver_headers).json()["on_hold"] == f"{net:.2f}"
+
+    driver_try = client.post(f"/api/v1/admin/trip-holds/{ride_id}/reverse", json={"note": "Driver admitted it"},
+                             headers=driver_headers)
+    assert driver_try.status_code == 403
+    reversed_ = client.post(f"/api/v1/admin/trip-holds/{ride_id}/reverse", json={"note": "Driver admitted it"},
+                            headers=admin_headers)
+    assert reversed_.status_code == 200 and reversed_.json()["completion_check"] == "reversed"
+    earnings = client.get("/api/v1/driver/earnings", headers=driver_headers).json()
+    assert earnings["balance"] == "0.00" and earnings["on_hold"] == "0.00"
+    assert client.post(f"/api/v1/admin/trip-holds/{ride_id}/release", json={"note": "too late"},
+                       headers=admin_headers).status_code == 404
+
+
+def test_undisputed_hold_releases_itself_after_a_day(client, checks_on):
+    _, driver_headers, admin_headers, ride_id, net = _start_paid_ride(client)
+    assert _complete(client, driver_headers, ride_id)["completion_check"] == "held"
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    with session_for(client) as db:
+        db.get(Ride, ride_id).completed_at = _dt.now(_tz.utc) - _td(hours=25)
+        db.commit()
+    earnings = client.get("/api/v1/driver/earnings", headers=driver_headers).json()
+    assert earnings["balance"] == f"{net:.2f}" and earnings["on_hold"] == "0.00"
+
+
+def test_staff_can_release_a_hold(client, checks_on):
+    _, driver_headers, admin_headers, ride_id, net = _start_paid_ride(client)
+    _complete(client, driver_headers, ride_id)
+    released = client.post(f"/api/v1/admin/trip-holds/{ride_id}/release", json={"note": "GPS was down"},
+                           headers=admin_headers)
+    assert released.status_code == 200, released.text
+    assert client.get("/api/v1/driver/earnings", headers=driver_headers).json()["balance"] == f"{net:.2f}"
+
+
+@pytest.mark.parametrize("amount, fee", [("540", "10.00"), ("5000", "10.00"), ("5001", "25.00"),
+                                         ("12000", "75.00"), ("60000", "100.00")])
+def test_transfer_fee_follows_paystack_bands(amount, fee):
+    from app.earnings import transfer_fee
+
+    assert str(transfer_fee(Decimal(amount))) == fee
+
+
+def test_car_driver_is_paid_straight_after_a_clean_trip(client, paystack, monkeypatch):
+    monkeypatch.setattr(settings, "paystack_transfers_enabled", True)
+    monkeypatch.setattr(settings, "commission_percent", 10.0)
+    monkeypatch.setattr(settings, "completion_checks_enabled", True)
+    paystack.transfer_status = "success"
+    _, driver_headers, _, ride_id, net = _start_paid_ride(client)
+    client.put("/api/v1/driver/payout-account", headers=driver_headers,
+               json={"bank_code": "058", "account_number": "0123456789"})
+    assert client.get("/api/v1/driver/earnings", headers=driver_headers).json()["instant_payouts"] is True
+    _drive_to_drop_off(client, ride_id)
+    done = _complete(client, driver_headers, ride_id)
+    assert done["completion_check"] == "ok" and done["paying_now"] is True
+
+    from app.earnings import transfer_fee
+    fee = transfer_fee(net)
+    assert [t["amount"] for t in paystack.transfers] == [int((net - fee) * 100)]
+    earnings = client.get("/api/v1/driver/earnings", headers=driver_headers).json()
+    assert earnings["balance"] == "0.00"
+    payout = earnings["payouts"][0]
+    assert payout["status"] == "paid" and payout["fee"] == f"{fee:.2f}" and payout["sent"] == f"{net - fee:.2f}"
+
+
+def test_motorcycle_and_held_trips_wait_for_the_daily_payout(client, paystack, monkeypatch):
+    monkeypatch.setattr(settings, "paystack_transfers_enabled", True)
+    monkeypatch.setattr(settings, "completion_checks_enabled", True)
+    _, driver_headers, _, ride_id, _ = _start_paid_ride(client)
+    client.put("/api/v1/driver/payout-account", headers=driver_headers,
+               json={"bank_code": "058", "account_number": "0123456789"})
+    done = _complete(client, driver_headers, ride_id)  # too quick: held
+    assert done["completion_check"] == "held" and done["paying_now"] is False
+    assert paystack.transfers == []
+
+
+def test_motorcycle_drivers_are_not_paid_instantly(client, paystack, monkeypatch):
+    monkeypatch.setattr(settings, "paystack_transfers_enabled", True)
+    monkeypatch.setattr(settings, "completion_checks_enabled", True)
+    monkeypatch.setattr(settings, "instant_payout_vehicle_types", "car")  # the test driver's car is "standard"
+    _, driver_headers, _, ride_id, _ = _start_paid_ride(client)
+    client.put("/api/v1/driver/payout-account", headers=driver_headers,
+               json={"bank_code": "058", "account_number": "0123456789"})
+    _drive_to_drop_off(client, ride_id)
+    done = _complete(client, driver_headers, ride_id)
+    assert done["completion_check"] == "ok" and done["paying_now"] is False and paystack.transfers == []

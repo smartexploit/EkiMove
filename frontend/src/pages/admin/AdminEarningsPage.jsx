@@ -6,6 +6,9 @@ import StatusBadge from '../../components/ui/StatusBadge.jsx'
 import CopyButton from '../../components/ui/CopyButton.jsx'
 import {
   getEarningsSummary,
+  listTripHolds,
+  releaseTripHold,
+  reverseTripHold,
   listPayouts,
   markPayoutFailed,
   markPayoutPaid,
@@ -89,19 +92,57 @@ function PayoutCard({ payout, busy, onPaid, onFailed }) {
   )
 }
 
+/** A trip whose driver earning is held: release it, or decide the driver isn't paid. */
+function HoldCard({ hold, busy, onRelease, onReverse }) {
+  const [note, setNote] = useState('')
+  const answer = hold.passenger_arrived === true ? 'Passenger says they arrived'
+    : hold.passenger_arrived === false ? 'Passenger says they did NOT arrive' : 'Passenger hasn’t answered yet'
+  return (
+    <article className="card card-outline stack stack-sm">
+      <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
+        <p style={{ fontWeight: 700, margin: 0 }}>Trip #{hold.ride_id}: {hold.route}</p>
+        <p className="money" style={{ margin: 0 }}>{formatNaira(hold.held_amount)} held</p>
+      </div>
+      <p className="small" style={{ margin: 0 }}>{hold.note}</p>
+      <dl className="detail-list small">
+        <div><dt>Driver</dt><dd>{hold.driver_name} · {hold.driver_phone}</dd></div>
+        <div><dt>Passenger</dt><dd>{hold.passenger_name} · {hold.passenger_phone}</dd></div>
+        <div><dt>Passenger&rsquo;s answer</dt><dd>{answer}</dd></div>
+        <div><dt>Completed</dt><dd>{hold.completed_at ? formatDateTime(hold.completed_at) : '—'}</dd></div>
+      </dl>
+      <label className="field" htmlFor={`hold-note-${hold.ride_id}`}>
+        <span className="field-label">Your decision note</span>
+        <input id={`hold-note-${hold.ride_id}`} className="input" maxLength={500} value={note}
+          onChange={(event) => setNote(event.target.value)} placeholder="e.g. Called the passenger; trip was fine" />
+      </label>
+      <div className="row" style={{ gap: 8 }}>
+        <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => onRelease(hold, note)}>
+          Release to driver
+        </button>
+        <button type="button" className="btn btn-danger-outline btn-sm" disabled={busy}
+          onClick={() => onReverse(hold, note)}>
+          Don&rsquo;t pay driver
+        </button>
+      </div>
+    </article>
+  )
+}
+
 export default function AdminEarningsPage() {
   const [summary, setSummary] = useState(null)
   const [payouts, setPayouts] = useState([])
   const [failedPayouts, setFailedPayouts] = useState([])
+  const [holds, setHolds] = useState([])
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
 
   const load = useCallback(async () => {
     try {
-      const [report, open, failedList] = await Promise.all([
-        getEarningsSummary(), listPayouts('open'), listPayouts('failed'),
+      const [report, open, failedList, held] = await Promise.all([
+        getEarningsSummary(), listPayouts('open'), listPayouts('failed'), listTripHolds(),
       ])
+      setHolds(held?.holds || [])
       setSummary(report)
       setPayouts(Array.isArray(open) ? open : [])
       setFailedPayouts(Array.isArray(failedList) ? failedList.slice(0, 10) : [])
@@ -138,6 +179,17 @@ export default function AdminEarningsPage() {
   function paid(payout, reference) {
     if (reference.trim().length < 3) return setError('Enter the reference of the transfer you sent.')
     return act(() => markPayoutPaid(payout.id, reference), `Payout to ${payout.driver_name} recorded as sent.`)
+  }
+
+  function releaseHold(hold, note) {
+    if (note.trim().length < 3) return setError('Add a short note on why you are releasing it.')
+    return act(() => releaseTripHold(hold.ride_id, note.trim()), `Trip #${hold.ride_id}: released to the driver.`)
+  }
+
+  function reverseHold(hold, note) {
+    if (note.trim().length < 3) return setError('Add a short note on why the driver is not paid.')
+    return act(() => reverseTripHold(hold.ride_id, note.trim()),
+      `Trip #${hold.ride_id}: the driver won’t be paid. Record any refund to the passenger under Refunds.`)
   }
 
   function failed(payout, reason) {
@@ -191,6 +243,19 @@ export default function AdminEarningsPage() {
                 <p className="stat-note">All time</p>
               </div>
             </div>
+
+            {holds.length > 0 && (
+              <section className="stack stack-sm" aria-labelledby="holds-title">
+                <h2 id="holds-title" className="section-title">Trips on hold ({holds.length})</h2>
+                <p className="muted small" style={{ margin: 0 }}>
+                  These trips were completed away from the drop-off, too quickly, or the passenger said they didn&rsquo;t
+                  arrive. The driver&rsquo;s share waits here. Undisputed holds release themselves after 24 hours.
+                </p>
+                {holds.map((hold) => (
+                  <HoldCard key={hold.ride_id} hold={hold} busy={busy} onRelease={releaseHold} onReverse={reverseHold} />
+                ))}
+              </section>
+            )}
 
             <section className="card stack stack-sm" aria-labelledby="run-title">
               <div className="row" style={{ gap: 12, flexWrap: 'nowrap', alignItems: 'flex-start' }}>

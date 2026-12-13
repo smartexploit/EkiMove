@@ -183,6 +183,10 @@ def tracking_view(db: Session, ride: Ride, *, include_pin: bool, public: bool) -
         view["pickup_pin"] = ride.pickup_pin
     if not public:
         view["share_active"] = bool(ride.share_token)
+    if include_pin:  # the passenger's own view
+        from app.trip_checks import asks_arrival  # avoid an import cycle
+
+        view["ask_arrival"] = asks_arrival(ride)
     return view
 
 

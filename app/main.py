@@ -31,6 +31,8 @@ from app.fare_calculator import router as fare_calculator_router
 from app.service_boundary import router as service_boundary_router
 from app.travel import router as travel_router
 from app.travel_card import router as travel_card_router
+from app.trip_checks import (assess_completion, asks_arrival, hold_earning, pay_now_if_due,
+                              router as trip_checks_router)
 from app import deliveries as deliveries_module
 from app.deliveries import check_delivery_code, recipient_text, router as deliveries_router
 from app.support import router as support_router
@@ -153,6 +155,7 @@ app.include_router(fare_calculator_router)
 app.include_router(service_boundary_router)
 app.include_router(travel_router)
 app.include_router(travel_card_router)
+app.include_router(trip_checks_router)
 app.include_router(onboarding_router)
 app.include_router(staff_router)
 app.include_router(pins_router)
@@ -1133,6 +1136,7 @@ def list_my_ride_requests(
                 "driver_name": _short_display_name(driver_full_name),
                 "vehicle_plate": vehicle.plate_number if vehicle else None,
                 "vehicle_name": vehicle_name(vehicle),
+                "ask_arrival": asks_arrival(ride),
             }
 
     return [
@@ -1182,6 +1186,7 @@ def list_my_ride_requests(
                 else None
             ),
             "vehicle_name": assigned_rides.get(ride_request.id, {}).get("vehicle_name"),
+            "ask_arrival": assigned_rides.get(ride_request.id, {}).get("ask_arrival", False),
             **{
                 key: assigned_rides.get(ride_request.id, {}).get(key)
                 for key in (
@@ -1657,6 +1662,7 @@ def list_driver_rides(
 def update_driver_ride_status(
     ride_id: int,
     payload: RideStatusUpdate,
+    background_tasks: BackgroundTasks,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ):
@@ -1737,8 +1743,20 @@ def update_driver_ride_status(
         ride.completed_at = now
         if status_request is not None:
             record_trip_evidence(db, ride, status_request, "destination")
-        # Credit the driver: fare minus EkiMove's commission.
+        # Credit the driver: fare minus EkiMove's commission. A delivery's
+        # drop-off code already proves the handover; any other trip is
+        # checked against where the driver is and how long it took, and a
+        # completion that doesn't add up holds the driver's share for review.
         record_trip_earning(db, ride)
+        if is_delivery or status_request is None or not settings.completion_checks_enabled:
+            ride.completion_check = "ok"
+        else:
+            check, note, distance = assess_completion(db, ride, status_request)
+            ride.completion_distance_m = distance
+            if check == "held":
+                hold_earning(db, ride, note or "Completion needs checking.", current_user.id)
+            else:
+                ride.completion_check = "ok"
     recipient_sms = None
     if is_delivery and payload.status == "in_progress":
         recipient_sms = recipient_text(db, ride, status_request)
@@ -1766,13 +1784,24 @@ def update_driver_ride_status(
     db.refresh(ride)
     if recipient_sms:
         deliveries_module.send_text(*recipient_sms)
+    paying_now = payload.status == "completed" and pay_now_if_due(background_tasks, db, ride)
 
-    return {
+    result = {
         "ride_id": ride.id,
         "status": ride.status,
         "started_at": ride.started_at,
         "completed_at": ride.completed_at,
     }
+    if payload.status == "completed":
+        result["completion_check"] = ride.completion_check
+        result["paying_now"] = paying_now
+        result["message"] = (
+            "Trip completed. Your earning is on hold until the passenger confirms they arrived, "
+            "or for up to 24 hours. Complete trips at the drop-off to be paid straight away."
+            if ride.completion_check == "held" else
+            "Trip completed. Your earning is on its way to your bank account." if paying_now else
+            "Trip completed. Your earning is in your balance.")
+    return result
 
 # Apply CORS around the complete application, including application error responses.
 from starlette.middleware.cors import CORSMiddleware as OuterCORSMiddleware

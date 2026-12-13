@@ -9,6 +9,7 @@ import SOSButton from '../../components/SOSButton.jsx'
 import CancelRide from '../../components/CancelRide.jsx'
 import TripTracker from '../../components/trips/TripTracker.jsx'
 import RateTrip from '../../components/trips/RateTrip.jsx'
+import ConfirmArrival from '../../components/trips/ConfirmArrival.jsx'
 import TripChat from '../../components/trips/TripChat.jsx'
 import CallButton from '../../components/calls/CallButton.jsx'
 import DeliveryCode from '../../components/trips/DeliveryCode.jsx'
@@ -307,6 +308,9 @@ export default function MyRidesPage() {
                             Ride again
                           </Link>
                         </p>
+                      )}
+                      {ride.assigned_ride_id && ride.ride_status === 'completed' && ride.ask_arrival && (
+                        <ConfirmArrival rideId={ride.assigned_ride_id} destination={ride.destination_text} />
                       )}
                       {ride.assigned_ride_id && ride.ride_status === 'completed' && (
                         <RateTrip rideId={ride.assigned_ride_id} existing={ride.my_rating} who="driver" />
