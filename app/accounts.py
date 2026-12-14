@@ -492,10 +492,10 @@ def admin_overview(db: Session = Depends(get_db), _admin: User = Depends(require
     completed_today = count(select(func.count(Ride.id)).where(Ride.status == "completed", Ride.completed_at >= today))
     cancelled_today = count(select(func.count(Ride.id)).where(Ride.status == "cancelled", Ride.cancelled_at >= today))
     commission_today = db.scalar(select(func.coalesce(func.sum(EarningEntry.commission), 0))
-                                 .where(EarningEntry.kind.in_(("trip", "cancellation_fee")),
+                                 .where(EarningEntry.kind.in_(("trip", "cancellation_fee", "extra_fare")),
                                         EarningEntry.created_at >= today))
     fares_week = db.scalar(select(func.coalesce(func.sum(EarningEntry.gross), 0))
-                           .where(EarningEntry.kind.in_(("trip", "cancellation_fee")),
+                           .where(EarningEntry.kind.in_(("trip", "cancellation_fee", "extra_fare")),
                                   EarningEntry.created_at >= week))
 
     unread_support = 0

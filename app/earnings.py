@@ -47,7 +47,8 @@ router = APIRouter(prefix="/api/v1", tags=["earnings"])
 
 CENT = Decimal("0.01")
 LAGOS = ZoneInfo("Africa/Lagos")
-EARNING_KINDS = ("trip", "cancellation_fee")
+EARNING_KINDS = ("trip", "cancellation_fee", "extra_fare")
+RIDE_FARE_KINDS = ("trip", "cancellation_fee")
 OPEN_PAYOUT_STATUSES = ("queued", "processing")
 
 # Fallback list (Paystack bank codes) used when Paystack isn't configured.
@@ -385,7 +386,7 @@ def _as_utc(value: datetime | None) -> datetime | None:
 def ride_earning_preview(db: Session, ride: Ride) -> dict:
     """Itemised earning for a driver's trip: recorded if credited, else projected."""
     entry = db.scalar(
-        select(EarningEntry).where(EarningEntry.ride_id == ride.id, EarningEntry.kind.in_(EARNING_KINDS))
+        select(EarningEntry).where(EarningEntry.ride_id == ride.id, EarningEntry.kind.in_(RIDE_FARE_KINDS))
     )
     if entry is not None:
         return {"fare": str(entry.gross), "commission": str(entry.commission),

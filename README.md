@@ -195,6 +195,25 @@ Passengers and drivers can chat with the EkiMove team under *Support*; the team 
 - **Setting up text messages (recommended: BulkSMSNigeria, ₦6.49 per text, DND numbers included):** create an account, buy units, request the sender ID `EkiMove` (choose *transactional/OTP* so it reaches DND numbers), generate an API token, then in Render set `SMS_PROVIDER=bulksmsnigeria`, `BULKSMS_API_TOKEN` and `SMS_SENDER_ID=EkiMove`. Termii also works: `SMS_PROVIDER=termii`, `TERMII_API_KEY`, and `TERMII_BASE_URL` from your Termii dashboard. **Backup:** set the keys for both services and the app tries the other one automatically when the main one refuses or can't be reached (logged as "sent through the backup service").
 - **Setting up email (optional):** Render's free plan blocks SMTP, so use Brevo's web API: `EMAIL_PROVIDER=brevo`, `BREVO_API_KEY`, `EMAIL_FROM_ADDRESS` (a sender verified in Brevo). Any SMTP server works on paid plans with `EMAIL_PROVIDER=smtp` and the `SMTP_*` settings. Email from a free Gmail address may land in spam; use an address on your own domain once you have one.
 
+## Passenger location until pickup, and agreed extra charges
+
+**Live location until pickup.** While the driver is coming (assigned or arriving), the
+passenger's My rides page shares their phone's position every 10 seconds, with a clear
+"Your driver can see your location until pickup" note and a Stop sharing button. The
+driver's trip card shows how far the passenger is from the pickup point, warns if they
+have moved more than 300 m away, and links to Google Maps for "Navigate to passenger"
+and "Navigate to pickup". The position is erased the moment the trip starts, is
+cancelled or goes to review, and nothing is kept after pickup.
+
+**Agreed extra charges (no haggling).** If the trip changes — an extra stop, a new
+destination, heavy luggage, a long wait at pickup or a very bad road — the driver can
+ask once per trip for an extra amount, from ₦50 up to a cap (30% of the fare by default;
+super-admin sets it under Booking rules, and 0 switches it off). The passenger accepts
+or declines in the app; declining keeps the agreed fare. An accepted extra is paid by
+transfer into the passenger's EkiMove account number and matched automatically; staff
+can also mark one paid with a reference (Admin → Earnings). The driver is credited
+only after payment, minus the usual commission.
+
 ## Book for later, saved places, promos, invites, trip chat
 - **Book for later:** passengers choose *Later* and a pickup time 30 minutes to 7 days ahead. The ride waits as “booked ahead” and is offered to drivers a set time before pickup (*Places & fares → Booking rules*, default 20 minutes); the passenger gets a notification when the search starts. Dispatch runs whenever someone has the app open; for reliable early-morning bookings, also call `POST /api/v1/internal/dispatch/run` (header `X-Cron-Token: <PAYOUT_CRON_TOKEN>`) every few minutes from a cron job or a free uptime monitor.
 - **Saved places and ride again:** passengers save Home, Work or any named place from the booking form and pick it in one tap later. *My rides* has **Ride again** on past trips.

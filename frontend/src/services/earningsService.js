@@ -38,3 +38,6 @@ export const releaseTripHold = (rideId, note) =>
   apiRequest(`/api/v1/admin/trip-holds/${rideId}/release`, { method: 'POST', body: JSON.stringify({ note }) })
 export const reverseTripHold = (rideId, note) =>
   apiRequest(`/api/v1/admin/trip-holds/${rideId}/reverse`, { method: 'POST', body: JSON.stringify({ note }) })
+export const listFareAdjustments = (status = 'accepted') => apiRequest(`/api/v1/admin/fare-adjustments?status=${status}`)
+export const markFareAdjustmentPaid = (id, reference) =>
+  apiRequest(`/api/v1/admin/fare-adjustments/${id}/mark-paid`, { method: 'POST', body: JSON.stringify({ reference }) })

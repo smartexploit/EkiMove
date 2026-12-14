@@ -7,6 +7,8 @@ import CopyButton from '../../components/ui/CopyButton.jsx'
 import {
   getEarningsSummary,
   listTripHolds,
+  listFareAdjustments,
+  markFareAdjustmentPaid,
   releaseTripHold,
   reverseTripHold,
   listPayouts,
@@ -128,21 +130,52 @@ function HoldCard({ hold, busy, onRelease, onReverse }) {
   )
 }
 
+function ExtraChargeCard({ item, busy, onPaid }) {
+  const [reference, setReference] = useState('')
+  return (
+    <article className="card card-outline stack stack-sm">
+      <div className="row" style={{ justifyContent: 'space-between', gap: 8 }}>
+        <p style={{ fontWeight: 700, margin: 0 }}>Trip #{item.ride_id}: {item.route}</p>
+        <p className="money" style={{ margin: 0 }}>{naira(item.amount)} extra</p>
+      </div>
+      <dl className="detail-list small">
+        <div><dt>Reason</dt><dd>{item.reason_label}{item.note ? ` — ${item.note}` : ''}</dd></div>
+        <div><dt>Trip fare</dt><dd>{naira(item.fare)}</dd></div>
+        <div><dt>Driver</dt><dd>{item.driver}</dd></div>
+        <div><dt>Passenger</dt><dd>{item.passenger}</dd></div>
+      </dl>
+      <label className="field" htmlFor={`extra-ref-${item.id}`}>
+        <span className="field-label">Payment reference (if the passenger paid another way)</span>
+        <input id={`extra-ref-${item.id}`} className="input" maxLength={120} value={reference}
+          onChange={(event) => setReference(event.target.value)} placeholder="e.g. bank transfer reference" />
+      </label>
+      <div>
+        <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => onPaid(item, reference)}>
+          Mark paid and credit driver
+        </button>
+      </div>
+    </article>
+  )
+}
+
 export default function AdminEarningsPage() {
   const [summary, setSummary] = useState(null)
   const [payouts, setPayouts] = useState([])
   const [failedPayouts, setFailedPayouts] = useState([])
   const [holds, setHolds] = useState([])
+  const [extras, setExtras] = useState([])
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
 
   const load = useCallback(async () => {
     try {
-      const [report, open, failedList, held] = await Promise.all([
+      const [report, open, failedList, held, unpaidExtras] = await Promise.all([
         getEarningsSummary(), listPayouts('open'), listPayouts('failed'), listTripHolds(),
+        listFareAdjustments('accepted'),
       ])
       setHolds(held?.holds || [])
+      setExtras(unpaidExtras?.adjustments || [])
       setSummary(report)
       setPayouts(Array.isArray(open) ? open : [])
       setFailedPayouts(Array.isArray(failedList) ? failedList.slice(0, 10) : [])
@@ -190,6 +223,12 @@ export default function AdminEarningsPage() {
     if (note.trim().length < 3) return setError('Add a short note on why the driver is not paid.')
     return act(() => reverseTripHold(hold.ride_id, note.trim()),
       `Trip #${hold.ride_id}: the driver won’t be paid. Record any refund to the passenger under Refunds.`)
+  }
+
+  function extraPaid(item, reference) {
+    if (reference.trim().length < 3) return setError('Enter the reference of the passenger’s payment.')
+    return act(() => markFareAdjustmentPaid(item.id, reference.trim()),
+      `Trip #${item.ride_id}: extra charge recorded and the driver credited.`)
   }
 
   function failed(payout, reason) {
@@ -253,6 +292,19 @@ export default function AdminEarningsPage() {
                 </p>
                 {holds.map((hold) => (
                   <HoldCard key={hold.ride_id} hold={hold} busy={busy} onRelease={releaseHold} onReverse={reverseHold} />
+                ))}
+              </section>
+            )}
+
+            {extras.length > 0 && (
+              <section className="stack stack-sm" aria-labelledby="extras-title">
+                <h2 id="extras-title" className="section-title">Extra charges waiting for payment ({extras.length})</h2>
+                <p className="muted small" style={{ margin: 0 }}>
+                  Passengers accepted these. A transfer of the exact amount into their EkiMove account is matched on its
+                  own; mark one paid here only if the money came another way.
+                </p>
+                {extras.map((item) => (
+                  <ExtraChargeCard key={item.id} item={item} busy={busy} onPaid={extraPaid} />
                 ))}
               </section>
             )}

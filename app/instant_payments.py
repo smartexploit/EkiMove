@@ -355,8 +355,13 @@ async def paystack_webhook(request: Request, db: Session = Depends(get_db)) -> d
         from app.travel import match_deposit  # avoid an import cycle
 
         booking = match_deposit(db, deposit)
+        if booking is None:
+            from app.fare_adjustments import match_deposit as match_extra  # avoid an import cycle
+
+            booking = match_extra(db, deposit)
     if payment is None and booking is None:
-        deposit.note = "No unpaid ride or travel ticket with this exact amount was waiting for this passenger."
+        deposit.note = ("No unpaid ride, travel ticket or extra charge with this exact amount was waiting "
+                        "for this passenger.")
         _audit(db, None, "deposit.unmatched", "bank_deposit", reference,
                f"Deposit of NGN {amount} could not be matched automatically.")
     db.commit()

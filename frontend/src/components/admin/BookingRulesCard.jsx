@@ -12,6 +12,7 @@ export default function BookingRulesCard() {
   const [lead, setLead] = useState('20')
   const [delivery, setDelivery] = useState({ enabled: true, medium: '200', large: '300' })
   const [fee, setFee] = useState('')
+  const [extraCap, setExtraCap] = useState('30')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -31,6 +32,7 @@ export default function BookingRulesCard() {
             large: String(data.delivery.large_extra) })
         }
         setFee(String(data.motorcycle_second_passenger_fee))
+        setExtraCap(String(data.fare_adjustment_max_percent ?? 30))
       })
       .catch((err) => active && setError(err.message || 'Could not load booking rules.'))
     return () => {
@@ -46,6 +48,8 @@ export default function BookingRulesCard() {
     if (!Number.isInteger(leadMinutes) || leadMinutes < 5 || leadMinutes > 120) {
       return setError('Start looking for drivers 5 to 120 minutes before a booked pickup.')
     }
+    const cap = Number(extraCap)
+    if (!Number.isInteger(cap) || cap < 0 || cap > 100) return setError('Set the extra-charge limit from 0 to 100%.')
     setBusy(true)
     setError('')
     setNotice('')
@@ -59,6 +63,7 @@ export default function BookingRulesCard() {
         delivery_enabled: delivery.enabled,
         delivery_medium_extra: Number(delivery.medium || 0),
         delivery_large_extra: Number(delivery.large || 0),
+        fare_adjustment_max_percent: cap,
       })
       setRules(data)
       setNotice('Saved. New bookings use these rules straight away.')
@@ -119,6 +124,15 @@ export default function BookingRulesCard() {
             <span className="field-label">Rides booked for later: start finding a driver (minutes before pickup)</span>
             <input className="input" inputMode="numeric" value={lead}
               onChange={(event) => setLead(event.target.value.replace(/[^\d]/g, '').slice(0, 3))} />
+          </label>
+          <label className="field">
+            <span className="field-label">Most a driver can ask as an extra charge (% of the fare)</span>
+            <input className="input" inputMode="numeric" value={extraCap}
+              onChange={(event) => setExtraCap(event.target.value.replace(/[^\d]/g, '').slice(0, 3))} />
+            <span className="field-hint">
+              For an extra stop, a new destination, heavy luggage, a long wait or a very bad road. The passenger
+              must accept it and pays in the app. Set 0 to switch extra charges off.
+            </span>
           </label>
           <label className="check-row">
             <input type="checkbox" checked={requireId} onChange={(event) => setRequireId(event.target.checked)} />

@@ -23,7 +23,7 @@ from app.site_content import router as site_content_router
 from app.device_sessions import remember_device, router as device_sessions_router
 from app.google_maps import router as google_maps_router
 from app.staff_cards import public_router as staff_cards_public_router, router as staff_cards_router
-from app.points import PointIn, Stop, distance_quotes, resolve_stop, router as points_router
+from app.points import PointIn, Stop, distance_quotes, resolve_stop, router as points_router, request_point
 from app.calls import router as calls_router
 from app.launch_checklist import router as launch_checklist_router
 from app import fuel_pricing
@@ -31,6 +31,9 @@ from app.fare_calculator import router as fare_calculator_router
 from app.service_boundary import router as service_boundary_router
 from app.travel import router as travel_router
 from app.travel_card import router as travel_card_router
+from app.fare_adjustments import adjustment_view, driver_options, latest as latest_adjustment, router as fare_adjustments_router
+from app.passenger_location import (BEFORE_PICKUP, clear_passenger_location, passenger_location_for_driver,
+                                     router as passenger_location_router)
 from app.trip_checks import (assess_completion, asks_arrival, hold_earning, pay_now_if_due,
                               router as trip_checks_router)
 from app import deliveries as deliveries_module
@@ -156,6 +159,8 @@ app.include_router(service_boundary_router)
 app.include_router(travel_router)
 app.include_router(travel_card_router)
 app.include_router(trip_checks_router)
+app.include_router(passenger_location_router)
+app.include_router(fare_adjustments_router)
 app.include_router(onboarding_router)
 app.include_router(staff_router)
 app.include_router(pins_router)
@@ -1137,6 +1142,7 @@ def list_my_ride_requests(
                 "vehicle_plate": vehicle.plate_number if vehicle else None,
                 "vehicle_name": vehicle_name(vehicle),
                 "ask_arrival": asks_arrival(ride),
+                "fare_adjustment": adjustment_view(db, latest_adjustment(db, ride.id), for_passenger=True),
             }
 
     return [
@@ -1187,6 +1193,7 @@ def list_my_ride_requests(
             ),
             "vehicle_name": assigned_rides.get(ride_request.id, {}).get("vehicle_name"),
             "ask_arrival": assigned_rides.get(ride_request.id, {}).get("ask_arrival", False),
+            "fare_adjustment": assigned_rides.get(ride_request.id, {}).get("fare_adjustment"),
             **{
                 key: assigned_rides.get(ride_request.id, {}).get(key)
                 for key in (
@@ -1504,6 +1511,7 @@ def report_ride_sos(
 
     previous_status = ride.status
     ride.status = "incident_review"
+    clear_passenger_location(ride)
 
     db.add(
         AuditLog(
@@ -1601,6 +1609,12 @@ def admin_review_incident(
     }
 
 
+def _point_or_none(point: dict) -> dict | None:
+    if point.get("latitude") is None or point.get("longitude") is None:
+        return None
+    return {"latitude": point["latitude"], "longitude": point["longitude"]}
+
+
 @app.get("/api/v1/driver/rides")
 def list_driver_rides(
     current_user: User = Depends(get_current_user),
@@ -1650,6 +1664,10 @@ def list_driver_rides(
             "load_description": request.load_description,
             "scheduled_for": iso_utc(request.scheduled_for),
             "chat_unread": chat_unread(db, ride, current_user),
+            "pickup_point": _point_or_none(request_point(db, request, "origin")),
+            "passenger_location": passenger_location_for_driver(db, ride, request),
+            "fare_adjustment": adjustment_view(db, latest_adjustment(db, ride.id), for_passenger=False),
+            "fare_adjustment_options": driver_options(db, ride),
             **({"delivery": {"size": request.delivery_size, "recipient_name": request.recipient_name,
                              "recipient_phone": request.recipient_phone, "fragile": request.fragile,
                              "notes": request.delivery_notes, "code_required": bool(ride.delivery_code)}}
@@ -1732,6 +1750,8 @@ def update_driver_ride_status(
     now = datetime.now(timezone.utc)
 
     ride.status = payload.status
+    if payload.status not in BEFORE_PICKUP:
+        clear_passenger_location(ride)  # shared only until pickup
 
     if payload.status == "driver_arriving":
         ride.arrived_at = now

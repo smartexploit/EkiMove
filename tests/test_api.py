@@ -9053,3 +9053,160 @@ def test_motorcycle_drivers_are_not_paid_instantly(client, paystack, monkeypatch
     _drive_to_drop_off(client, ride_id)
     done = _complete(client, driver_headers, ride_id)
     assert done["completion_check"] == "ok" and done["paying_now"] is False and paystack.transfers == []
+
+
+# --- Passenger live location until pickup ---
+
+def _assigned_ride(client):
+    passenger_headers, admin_headers, request_id = create_assigned_ride(client)
+    ride_id = get_ride_id_from_request(client, request_id, passenger_headers)
+    with session_for(client) as db:
+        request = db.get(RideRequest, db.get(Ride, ride_id).request_id)
+        place = db.get(Place, request.origin_place_id) if request.origin_place_id else None
+        if place is not None and place.latitude is None:
+            place.latitude, place.longitude = 7.6200, 5.2200
+        elif place is None:
+            request.origin_latitude, request.origin_longitude = 7.6200, 5.2200
+        db.commit()
+    return passenger_headers, admin_headers, login(client, *DRIVER_LOGIN), ride_id
+
+
+def _driver_ride(client, driver_headers, ride_id):
+    return next(r for r in client.get("/api/v1/driver/rides", headers=driver_headers).json() if r["id"] == ride_id)
+
+
+def test_driver_sees_passenger_location_until_pickup(client):
+    passenger_headers, admin_headers, driver_headers, ride_id = _assigned_ride(client)
+    url = f"/api/v1/rides/{ride_id}/passenger-location"
+    assert _driver_ride(client, driver_headers, ride_id)["passenger_location"] is None
+    shared = client.post(url, json={"latitude": 7.6201, "longitude": 5.2200, "accuracy_m": 12}, headers=passenger_headers)
+    assert shared.status_code == 200 and shared.json() == {"sharing": True, "next_check": 10}
+
+    seen = _driver_ride(client, driver_headers, ride_id)
+    location = seen["passenger_location"]
+    assert location["latitude"] == 7.6201 and location["accuracy_m"] == 12
+    assert location["from_pickup_m"] < 30 and location["moved_away"] is False
+    assert seen["pickup_point"] == {"latitude": 7.62, "longitude": 5.22}
+
+    # The passenger walks 500 m away: the driver is warned.
+    client.post(url, json={"latitude": 7.6245, "longitude": 5.2200}, headers=passenger_headers)
+    assert _driver_ride(client, driver_headers, ride_id)["passenger_location"]["moved_away"] is True
+
+    # Only the passenger can share it.
+    assert client.post(url, json={"latitude": 7.6, "longitude": 5.2}, headers=driver_headers).status_code == 404
+    assert client.post(url, json={"latitude": 7.6, "longitude": 5.2}, headers=admin_headers).status_code == 404
+
+    # Pickup happens: the location is erased and no longer accepted.
+    _confirm_payment(client, passenger_headers, admin_headers, ride_id)
+    for body in ({"status": "driver_arriving"}, {"status": "in_progress", "pickup_pin": ride_pin(client, ride_id)}):
+        assert client.patch(f"/api/v1/driver/rides/{ride_id}/status", json=body,
+                            headers=driver_headers).status_code == 200
+    assert _driver_ride(client, driver_headers, ride_id)["passenger_location"] is None
+    with session_for(client) as db:
+        ride = db.get(Ride, ride_id)
+        assert ride.passenger_latitude is None and ride.passenger_location_at is None
+    assert client.post(url, json={"latitude": 7.62, "longitude": 5.22},
+                       headers=passenger_headers).json() == {"sharing": False}
+
+
+def test_passenger_can_stop_sharing_and_updates_are_throttled(client):
+    passenger_headers, _, driver_headers, ride_id = _assigned_ride(client)
+    url = f"/api/v1/rides/{ride_id}/passenger-location"
+    client.post(url, json={"latitude": 7.6201, "longitude": 5.22}, headers=passenger_headers)
+    with session_for(client) as db:
+        first = db.get(Ride, ride_id).passenger_location_at
+    client.post(url, json={"latitude": 7.62011, "longitude": 5.22}, headers=passenger_headers)  # 1 m, seconds later
+    with session_for(client) as db:
+        assert db.get(Ride, ride_id).passenger_location_at == first and db.get(Ride, ride_id).passenger_latitude == 7.6201
+    assert client.delete(url, headers=passenger_headers).json() == {"sharing": False}
+    assert _driver_ride(client, driver_headers, ride_id)["passenger_location"] is None
+
+
+# --- Agreed extra charges (fare adjustments) ---
+
+def _ride_in_progress(client):
+    passenger_headers, admin_headers, request_id = create_assigned_ride(client)
+    ride_id = get_ride_id_from_request(client, request_id, passenger_headers)
+    _confirm_payment(client, passenger_headers, admin_headers, ride_id)
+    driver_headers = login(client, *DRIVER_LOGIN)
+    for body in ({"status": "driver_arriving"}, {"status": "in_progress", "pickup_pin": ride_pin(client, ride_id)}):
+        assert client.patch(f"/api/v1/driver/rides/{ride_id}/status", json=body,
+                            headers=driver_headers).status_code == 200
+    fare = _ride_fare(client, passenger_headers, request_id)
+    return passenger_headers, admin_headers, driver_headers, ride_id, request_id, fare
+
+
+def _passenger_ride(client, headers, request_id):
+    return next(r for r in client.get("/api/v1/ride-requests/my-rides", headers=headers).json() if r["id"] == request_id)
+
+
+def test_extra_charge_is_capped_accepted_and_paid_in_the_app(client, paystack, monkeypatch):
+    monkeypatch.setattr(settings, "commission_percent", 10.0)
+    passenger_headers, admin_headers, driver_headers, ride_id, request_id, fare = _ride_in_progress(client)
+    _create_virtual_account(client, passenger_headers)
+    url = f"/api/v1/driver/rides/{ride_id}/fare-adjustment"
+    options = _driver_ride(client, driver_headers, ride_id)["fare_adjustment_options"]
+    cap = int(fare * Decimal("0.30"))
+    assert options["enabled"] is True and options["max_amount"] == str(cap) and options["max_percent"] == 30
+
+    too_much = client.post(url, json={"reason": "extra_stop", "amount": cap + 1}, headers=driver_headers)
+    assert too_much.status_code == 422 and "30%" in too_much.json()["detail"]
+    asked = client.post(url, json={"reason": "extra_stop", "amount": 200, "note": "Stop at the pharmacy"},
+                        headers=driver_headers)
+    assert asked.status_code == 201, asked.text
+    assert client.post(url, json={"reason": "bad_road", "amount": 100}, headers=driver_headers).status_code == 409
+
+    shown = _passenger_ride(client, passenger_headers, request_id)["fare_adjustment"]
+    assert shown["status"] == "requested" and shown["reason_label"] == "Extra stop" and shown["amount"] == "200.00"
+    accepted = client.post(f"/api/v1/rides/{ride_id}/fare-adjustment/respond", json={"accept": True},
+                           headers=passenger_headers)
+    assert accepted.status_code == 200 and accepted.json()["pay_to"]["account_number"] == "9930000001"
+    before = Decimal(client.get("/api/v1/driver/earnings", headers=driver_headers).json()["lifetime"])
+
+    # The passenger transfers exactly the extra into their EkiMove account.
+    assert _signed_webhook(client, _deposit_event(paystack, "EXTRA-1", "200")).json()["status"] == "matched"
+    assert _passenger_ride(client, passenger_headers, request_id)["fare_adjustment"]["status"] == "paid"
+    after = Decimal(client.get("/api/v1/driver/earnings", headers=driver_headers).json()["lifetime"])
+    assert after - before == Decimal("180.00")  # 200 minus 10% commission
+
+
+def test_declined_extra_keeps_the_fare_and_cannot_be_asked_again(client):
+    passenger_headers, _, driver_headers, ride_id, request_id, _ = _ride_in_progress(client)
+    url = f"/api/v1/driver/rides/{ride_id}/fare-adjustment"
+    assert client.post(url, json={"reason": "long_wait", "amount": 100}, headers=driver_headers).status_code == 201
+    stranger = login(client, "08000000002", "Second-Test-Password-2!")
+    assert client.post(f"/api/v1/rides/{ride_id}/fare-adjustment/respond", json={"accept": True},
+                       headers=stranger).status_code == 404
+    declined = client.post(f"/api/v1/rides/{ride_id}/fare-adjustment/respond", json={"accept": False},
+                           headers=passenger_headers)
+    assert declined.json()["status"] == "declined"
+    assert client.post(url, json={"reason": "bad_road", "amount": 100}, headers=driver_headers).status_code == 409
+
+
+def test_driver_can_withdraw_and_staff_can_confirm_payment(client):
+    passenger_headers, admin_headers, driver_headers, ride_id, _, _ = _ride_in_progress(client)
+    url = f"/api/v1/driver/rides/{ride_id}/fare-adjustment"
+    client.post(url, json={"reason": "heavy_luggage", "amount": 100}, headers=driver_headers)
+    assert client.delete(url, headers=driver_headers).json() == {"status": "cancelled"}
+    adjustment = client.post(url, json={"reason": "heavy_luggage", "amount": 150}, headers=driver_headers).json()
+    client.post(f"/api/v1/rides/{ride_id}/fare-adjustment/respond", json={"accept": True}, headers=passenger_headers)
+    unpaid = client.get("/api/v1/admin/fare-adjustments", headers=admin_headers).json()["adjustments"]
+    assert [a["id"] for a in unpaid] == [adjustment["id"]]
+    assert client.post(f"/api/v1/admin/fare-adjustments/{adjustment['id']}/mark-paid", json={"reference": "BANK-77"},
+                       headers=driver_headers).status_code == 403
+    paid = client.post(f"/api/v1/admin/fare-adjustments/{adjustment['id']}/mark-paid", json={"reference": "BANK-77"},
+                       headers=admin_headers)
+    assert paid.status_code == 200 and paid.json()["status"] == "paid"
+
+
+def test_extra_charges_can_be_switched_off_and_wait_for_the_trip(client):
+    passenger_headers, admin_headers, request_id = create_assigned_ride(client)
+    ride_id = get_ride_id_from_request(client, request_id, passenger_headers)
+    driver_headers = login(client, *DRIVER_LOGIN)
+    url = f"/api/v1/driver/rides/{ride_id}/fare-adjustment"
+    early = client.post(url, json={"reason": "extra_stop", "amount": 100}, headers=driver_headers)
+    assert early.status_code == 409  # not yet on the way
+    super_admin = login(client, "08000000004", "SuperAdmin-Test-Password-4!")
+    off = client.put("/api/v1/admin/settings", json={"fare_adjustment_max_percent": 0}, headers=super_admin)
+    assert off.status_code == 200 and off.json()["fare_adjustment_max_percent"] == 0
+    assert client.post(url, json={"reason": "extra_stop", "amount": 100}, headers=driver_headers).status_code == 403

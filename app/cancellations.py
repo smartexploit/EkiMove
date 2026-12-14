@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.passenger_location import clear_passenger_location
 from app.auth import get_current_user
 from app.config import settings
 from app.database import get_db
@@ -149,6 +150,7 @@ def cancel_ride(
     refund = Decimal(terms["refund"])
     if ride is not None:
         ride.status = "cancelled"
+        clear_passenger_location(ride)
         ride.cancelled_at = now
         ride.cancelled_by_user_id = current_user.id
         ride.cancellation_fee = fee

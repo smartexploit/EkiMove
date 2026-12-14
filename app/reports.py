@@ -111,7 +111,7 @@ def daily_report(db: Session, start: date, end: date, begin: datetime, finish: d
         bump(refunded, "refunds_paid", Decimal(amount or 0))
     for created, commission, amount in db.execute(
         select(EarningEntry.created_at, EarningEntry.commission, EarningEntry.amount)
-        .where(EarningEntry.kind.in_(("trip", "cancellation_fee")), *between(EarningEntry.created_at))
+        .where(EarningEntry.kind.in_(("trip", "cancellation_fee", "extra_fare")), *between(EarningEntry.created_at))
     ):
         bump(created, "commission", Decimal(commission or 0))
         bump(created, "driver_earnings", Decimal(amount or 0))

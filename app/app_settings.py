@@ -56,6 +56,9 @@ DEFAULTS = {
     "delivery_enabled": "true",
     "delivery_medium_extra": "200",
     "delivery_large_extra": "300",
+    # Agreed extra charges during a trip: the most a driver can ask for, as a
+    # share of the fare (0 switches them off).
+    "fare_adjustment_max_percent": "30",
 }
 
 
@@ -139,6 +142,7 @@ class SettingsUpdate(BaseModel):
     delivery_enabled: bool | None = None
     delivery_medium_extra: int | None = Field(default=None, ge=0, le=50_000)
     delivery_large_extra: int | None = Field(default=None, ge=0, le=50_000)
+    fare_adjustment_max_percent: int | None = Field(default=None, ge=0, le=100)
 
 
 def delivery_rules(db: Session) -> dict:
@@ -159,6 +163,12 @@ def schedule_lead_minutes(db: Session) -> int:
         return int(DEFAULTS["schedule_lead_minutes"])
 
 
+def fare_adjustment_max_percent(db: Session) -> int:
+    from app.fare_adjustments import max_percent  # avoid an import cycle
+
+    return max_percent(db)
+
+
 def all_settings(db: Session) -> dict:
     from app.dispatch import dispatch_rules  # avoid an import cycle
 
@@ -167,6 +177,7 @@ def all_settings(db: Session) -> dict:
 
     return {**booking_rules(db), **dispatch_rules(db), **referral_rules(db),
             "schedule_lead_minutes": schedule_lead_minutes(db),
+            "fare_adjustment_max_percent": fare_adjustment_max_percent(db),
             "require_contact_verification": _get(db, "require_contact_verification") == "true",
             "sms_configured": messaging.sms_configured(),
             "email_configured": messaging.email_configured()}
@@ -201,7 +212,7 @@ def admin_update_settings(
     if payload.require_contact_verification is not None:
         changes["require_contact_verification"] = "true" if payload.require_contact_verification else "false"
     for key in ("referral_new_user_amount", "referral_reward_amount", "schedule_lead_minutes",
-                "delivery_medium_extra", "delivery_large_extra"):
+                "delivery_medium_extra", "delivery_large_extra", "fare_adjustment_max_percent"):
         if getattr(payload, key) is not None:
             changes[key] = str(getattr(payload, key))
     if payload.delivery_enabled is not None:

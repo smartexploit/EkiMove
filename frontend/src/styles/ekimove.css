@@ -5448,3 +5448,41 @@ a.chip {
   object-fit: contain;
   background: var(--mist);
 }
+
+/* Live location until pickup, and agreed extra charges */
+.share-location {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 10px;
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--green-50, #eef7f1);
+  color: var(--ink);
+}
+
+.extra-charge,
+.whereabouts {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--gold-100);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.whereabouts {
+  background: var(--green-50, #eef7f1);
+}
+
+.extra-charge .muted,
+.whereabouts .muted {
+  color: #4b5563;
+}
+
+.whereabouts-warn {
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: #fde8e8;
+  color: #9b1c1c;
+  font-weight: 600;
+}

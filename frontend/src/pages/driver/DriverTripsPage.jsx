@@ -9,6 +9,8 @@ import ProfileStrip from '../../components/ProfileStrip.jsx'
 import { TRIPS_CHANGED_EVENT } from '../../services/dispatchService.js'
 import RateTrip from '../../components/trips/RateTrip.jsx'
 import TripChat from '../../components/trips/TripChat.jsx'
+import PassengerWhereabouts from '../../components/trips/PassengerWhereabouts.jsx'
+import ExtraChargeRequest from '../../components/trips/ExtraChargeRequest.jsx'
 import CallButton from '../../components/calls/CallButton.jsx'
 import { formatPickupTime } from '../../utils/schedule.js'
 import { BadgeCheck, Star } from 'lucide-react'
@@ -72,7 +74,7 @@ const DELIVERY_STEPS = {
 
 const ACTIVE = new Set(['assigned', 'driver_arriving', 'in_progress', 'incident_review'])
 
-function CurrentTrip({ ride, busy, onAdvance }) {
+function CurrentTrip({ ride, busy, onAdvance, onChanged }) {
   const stepIndex = STEPS.findIndex(([key]) => key === ride.status)
   const [pin, setPin] = useState('')
   const [code, setCode] = useState('')
@@ -167,6 +169,8 @@ function CurrentTrip({ ride, busy, onAdvance }) {
         </ol>
       )}
 
+      <PassengerWhereabouts ride={ride} />
+
       {ride.status === 'driver_arriving' && ride.pin_required && (
         <label className="field pin-entry">
           <span className="field-label">Passenger's 4-digit pickup PIN</span>
@@ -214,6 +218,9 @@ function CurrentTrip({ ride, busy, onAdvance }) {
           <TripChat rideId={ride.id} who="driver" unread={ride.chat_unread || 0} />
         </div>
       )}
+      {['driver_arriving', 'in_progress'].includes(ride.status) && (
+        <ExtraChargeRequest ride={ride} onChanged={onChanged} />
+      )}
     </section>
   )
 }
@@ -226,6 +233,8 @@ export default function DriverTripsPage() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [refreshKey, setRefreshKey] = useState(0)
+  const beforePickup = rides.some((ride) => ['assigned', 'driver_arriving'].includes(ride.status)
+    || ride.fare_adjustment?.status === 'requested')
 
   // Load trips, then keep checking for new assignments every 15 seconds.
   useEffect(() => {
@@ -249,7 +258,8 @@ export default function DriverTripsPage() {
     }
 
     fetchRides()
-    const intervalId = window.setInterval(whenVisible(fetchRides), 15000)
+    // Faster while the driver is heading to a passenger who shares their location.
+    const intervalId = window.setInterval(whenVisible(fetchRides), beforePickup ? 8000 : 15000)
     // Reload at once when the driver accepts an offer.
     window.addEventListener(TRIPS_CHANGED_EVENT, fetchRides)
     return () => {
@@ -257,7 +267,7 @@ export default function DriverTripsPage() {
       window.clearInterval(intervalId)
       window.removeEventListener(TRIPS_CHANGED_EVENT, fetchRides)
     }
-  }, [refreshKey])
+  }, [refreshKey, beforePickup])
 
   function refresh() {
     setRefreshing(true)
@@ -327,7 +337,7 @@ export default function DriverTripsPage() {
             <div className="stack">
               {activeTrips.length > 0 ? (
                 activeTrips.map((ride) => (
-                  <CurrentTrip key={ride.id} ride={ride} busy={busyRide} onAdvance={advanceRide} />
+                  <CurrentTrip key={ride.id} ride={ride} busy={busyRide} onAdvance={advanceRide} onChanged={refresh} />
                 ))
               ) : (
                 <div className="card stack stack-sm">

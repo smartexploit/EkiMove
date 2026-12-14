@@ -229,6 +229,11 @@ class Ride(Base):
     # The passenger's answer to "Have you arrived?" (None = not answered).
     passenger_arrived: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
     passenger_answered_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The passenger's live position for the driver, kept only until pickup.
+    passenger_latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    passenger_longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    passenger_accuracy_m: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    passenger_location_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     driver_chat_read_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
@@ -293,6 +298,7 @@ class BankDeposit(Base):
     payment_id: Mapped[int | None] = mapped_column(ForeignKey("payments.id", ondelete="RESTRICT"), nullable=True, index=True)
     # Or the student-travel booking this money paid for.
     travel_booking_id: Mapped[int | None] = mapped_column(ForeignKey("travel_bookings.id", ondelete="RESTRICT"), nullable=True, index=True)
+    fare_adjustment_id: Mapped[int | None] = mapped_column(ForeignKey("fare_adjustments.id", ondelete="RESTRICT"), nullable=True, index=True)
     status: Mapped[str] = mapped_column(String(16), default="unmatched", nullable=False, index=True)
     note: Mapped[str | None] = mapped_column(Text, nullable=True)
     resolved_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
@@ -350,13 +356,14 @@ class EarningEntry(Base):
     if that payout fails.
     hold: debit that holds back a trip's earning whose completion needs
     checking; hold_release: credit that releases it once cleared.
+    extra_fare: credit for an agreed extra charge the passenger has paid.
     """
 
     __tablename__ = "earning_entries"
     __table_args__ = (
         CheckConstraint(
             "kind IN ('trip', 'cancellation_fee', 'payout', 'payout_reversal', 'adjustment', 'travel', "
-            "'hold', 'hold_release')",
+            "'hold', 'hold_release', 'extra_fare')",
             name="ck_earning_entries_kind",
         ),
         UniqueConstraint("ride_id", "kind", name="uq_earning_entries_ride_kind"),
@@ -438,6 +445,38 @@ class PassengerVerification(Base):
     reviewed_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
     submitted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class FareAdjustment(Base):
+    """An extra charge a driver asks for during a trip, for a listed reason.
+
+    The passenger accepts or declines it in the app; an accepted one is paid
+    in the app (into the passenger's EkiMove account number), and only then
+    is the driver credited. One per trip.
+    """
+
+    __tablename__ = "fare_adjustments"
+    __table_args__ = (
+        CheckConstraint("status IN ('requested', 'accepted', 'declined', 'cancelled', 'paid')",
+                        name="ck_fare_adjustments_status"),
+        CheckConstraint("reason IN ('extra_stop', 'changed_destination', 'heavy_luggage', 'long_wait', 'bad_road')",
+                        name="ck_fare_adjustments_reason"),
+        CheckConstraint("amount > 0", name="ck_fare_adjustments_amount"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    ride_id: Mapped[int] = mapped_column(ForeignKey("rides.id", ondelete="RESTRICT"), index=True)
+    driver_id: Mapped[int] = mapped_column(ForeignKey("drivers.id", ondelete="RESTRICT"), index=True)
+    passenger_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
+    reason: Mapped[str] = mapped_column(String(24))
+    note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    status: Mapped[str] = mapped_column(String(16), default="requested", nullable=False, index=True)
+    payment_reference: Mapped[str | None] = mapped_column(String(120), nullable=True, unique=True)
+    confirmed_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    requested_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    responded_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    paid_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class AppSetting(Base):
