@@ -11,6 +11,7 @@ import TripTracker from '../../components/trips/TripTracker.jsx'
 import RateTrip from '../../components/trips/RateTrip.jsx'
 import ConfirmArrival from '../../components/trips/ConfirmArrival.jsx'
 import ShareMyLocation from '../../components/trips/ShareMyLocation.jsx'
+import PickupNote from '../../components/trips/PickupNote.jsx'
 import ExtraChargeAnswer from '../../components/trips/ExtraChargeAnswer.jsx'
 import TripChat from '../../components/trips/TripChat.jsx'
 import CallButton from '../../components/calls/CallButton.jsx'
@@ -122,6 +123,11 @@ function LiveRide({ ride, onChanged, emergencyContact }) {
               : 'Looking for a free verified driver near you…'}{' '}
           This page updates on its own.
         </p>
+      )}
+
+      {!['quote_requested', 'quoted'].includes(status) && (
+        <PickupNote requestId={ride.id} note={ride.pickup_note}
+          editable={!ride.ride_status || ['assigned', 'driver_arriving'].includes(ride.ride_status)} />
       )}
 
       {ride.assigned_ride_id && (

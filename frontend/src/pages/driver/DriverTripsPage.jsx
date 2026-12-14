@@ -117,6 +117,9 @@ function CurrentTrip({ ride, busy, onAdvance, onChanged }) {
           )}
         </p>
       )}
+      {ride.pickup_note && ['assigned', 'driver_arriving'].includes(ride.status) && (
+        <p className="pickup-note small"><strong>Pickup note:</strong> {ride.pickup_note}</p>
+      )}
       {ride.load_description && (
         <p className="small"><strong>{delivery ? 'Package' : 'Load'}:</strong> {ride.load_description}</p>
       )}

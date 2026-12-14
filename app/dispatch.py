@@ -423,6 +423,7 @@ def offer_result(db: Session, offer: RideOffer) -> dict:
         "passenger_count": ride_request.passenger_count,
         "service_type": ride_request.service_type,
         "load_description": ride_request.load_description,
+        "pickup_note": ride_request.pickup_note,
         "delivery_size": ride_request.delivery_size,
         "fragile": ride_request.fragile,
         "fare": str(gross),

@@ -225,6 +225,9 @@ export default function AdminDispatchPage() {
                               {request.service_type === 'delivery' ? 'Package' : 'Load'}: {request.load_description}
                             </p>
                           )}
+                          {request.pickup_note && (
+                            <p className="muted small" style={{ fontWeight: 500 }}>Pickup note: {request.pickup_note}</p>
+                          )}
                         </td>
                         <td>
                           {vehicleLabel(request.vehicle_type)}

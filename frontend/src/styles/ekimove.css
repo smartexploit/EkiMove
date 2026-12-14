@@ -5486,3 +5486,11 @@ a.chip {
   color: #9b1c1c;
   font-weight: 600;
 }
+
+.pickup-note {
+  padding: 10px 12px;
+  border-radius: 14px;
+  background: var(--gold-100);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}

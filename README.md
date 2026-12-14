@@ -205,6 +205,11 @@ have moved more than 300 m away, and links to Google Maps for "Navigate to passe
 and "Navigate to pickup". The position is erased the moment the trip starts, is
 cancelled or goes to review, and nothing is kept after pickup.
 
+**Pickup notes.** When booking, the passenger can add one line on how to find them
+("beside the blue gate, opposite the filling station"). The driver sees it on the trip
+offer and the trip card, and admins see it in Dispatch. The passenger can change it
+until pickup, and the driver is notified when it changes.
+
 **Agreed extra charges (no haggling).** If the trip changes — an extra stop, a new
 destination, heavy luggage, a long wait at pickup or a very bad road — the driver can
 ask once per trip for an extra amount, from ₦50 up to a cap (30% of the fare by default;

@@ -59,6 +59,7 @@ export default function BookRidePage() {
   const [ride, setRide] = useState(null)
   const [submitting, setSubmitting] = useState(false)
   const [pickupTime, setPickupTime] = useState(null)
+  const [pickupNote, setPickupNote] = useState('')
   const [promo, setPromo] = useState(null)
   const [saved, setSaved] = useState([])
   const [dropping, setDropping] = useState(null)
@@ -220,6 +221,7 @@ export default function BookRidePage() {
           passenger_count: Number(form.passenger_count),
           ...(pickupTime ? { scheduled_for: toApiTime(pickupTime) } : {}),
           ...(promo ? { promo_code: promo.code } : {}),
+          ...(pickupNote.trim() ? { pickup_note: pickupNote.trim() } : {}),
         }),
       })
 
@@ -384,6 +386,14 @@ export default function BookRidePage() {
             )}
 
             <WhenPicker value={pickupTime} onChange={setPickupTime} leadMinutes={rules.schedule_lead_minutes || 20} />
+
+            <label className="field" htmlFor="pickup-note">
+              <span className="field-label">How will your driver find you? (optional)</span>
+              <input id="pickup-note" className="input" maxLength={200} value={pickupNote}
+                onChange={(event) => setPickupNote(event.target.value)}
+                placeholder="e.g. Beside the blue gate, opposite the filling station" />
+              <span className="field-hint">A landmark, gate colour or what you&rsquo;re wearing. You can change it until pickup.</span>
+            </label>
 
             <label className="field">
               <span className="field-label">Passengers</span>

@@ -9210,3 +9210,36 @@ def test_extra_charges_can_be_switched_off_and_wait_for_the_trip(client):
     off = client.put("/api/v1/admin/settings", json={"fare_adjustment_max_percent": 0}, headers=super_admin)
     assert off.status_code == 200 and off.json()["fare_adjustment_max_percent"] == 0
     assert client.post(url, json={"reason": "extra_stop", "amount": 100}, headers=driver_headers).status_code == 403
+
+
+# --- Pickup notes ---
+
+def test_pickup_note_set_at_booking_shown_to_driver_and_editable_until_pickup(client):
+    passenger_headers = login(client, "08000000001", "Passenger-Test-Password-1!")
+    response = client.post("/api/v1/ride-requests", headers=passenger_headers, json={
+        "origin_zone_id": 1, "destination_zone_id": 2, "origin_text": "Central Market gate",
+        "destination_text": "North Estate entrance", "vehicle_type": "standard", "passenger_count": 1,
+        "pickup_note": "  Beside the blue gate,\n opposite the   filling station "})
+    assert response.status_code in (200, 201), response.text
+    request_id = response.json()["id"]
+    mine = _passenger_ride(client, passenger_headers, request_id)
+    assert mine["pickup_note"] == "Beside the blue gate, opposite the filling station"
+    admin_headers = login(client, "08000000004", "SuperAdmin-Test-Password-4!")
+    assert client.post(f"/api/v1/admin/ride-requests/{request_id}/assign", json={"driver_id": 1},
+                       headers=admin_headers).status_code in (200, 201)
+    ride_id = get_ride_id_from_request(client, request_id, passenger_headers)
+    driver_headers = login(client, *DRIVER_LOGIN)
+    assert _driver_ride(client, driver_headers, ride_id)["pickup_note"].startswith("Beside the blue gate")
+
+    url = f"/api/v1/ride-requests/{request_id}/pickup-note"
+    assert client.put(url, json={"note": "I'm in a red shirt by the bus stop"}, headers=driver_headers).status_code == 404
+    assert client.put(url, json={"note": "x" * 201}, headers=passenger_headers).status_code == 422
+    changed = client.put(url, json={"note": "I'm in a red shirt by the bus stop"}, headers=passenger_headers)
+    assert changed.json() == {"pickup_note": "I'm in a red shirt by the bus stop"}
+    assert _driver_ride(client, driver_headers, ride_id)["pickup_note"] == "I'm in a red shirt by the bus stop"
+
+    _confirm_payment(client, passenger_headers, admin_headers, ride_id)
+    for body in ({"status": "driver_arriving"}, {"status": "in_progress", "pickup_pin": ride_pin(client, ride_id)}):
+        client.patch(f"/api/v1/driver/rides/{ride_id}/status", json=body, headers=driver_headers)
+    assert client.put(url, json={"note": "too late"}, headers=passenger_headers).status_code == 409
+    assert client.put(url, json={"note": ""}, headers=passenger_headers).status_code == 409

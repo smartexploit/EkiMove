@@ -31,6 +31,7 @@ from app.fare_calculator import router as fare_calculator_router
 from app.service_boundary import router as service_boundary_router
 from app.travel import router as travel_router
 from app.travel_card import router as travel_card_router
+from app.pickup_notes import clean_pickup_note, router as pickup_notes_router
 from app.fare_adjustments import adjustment_view, driver_options, latest as latest_adjustment, router as fare_adjustments_router
 from app.passenger_location import (BEFORE_PICKUP, clear_passenger_location, passenger_location_for_driver,
                                      router as passenger_location_router)
@@ -161,6 +162,7 @@ app.include_router(travel_card_router)
 app.include_router(trip_checks_router)
 app.include_router(passenger_location_router)
 app.include_router(fare_adjustments_router)
+app.include_router(pickup_notes_router)
 app.include_router(onboarding_router)
 app.include_router(staff_router)
 app.include_router(pins_router)
@@ -248,6 +250,8 @@ class RideRequestCreate(BaseModel):
     # A pin dropped on the map for a spot that isn't on the list (priced per km).
     origin_point: PointIn | None = None
     destination_point: PointIn | None = None
+    # How the driver will find you, e.g. "beside the blue gate, opposite the filling station".
+    pickup_note: str | None = Field(default=None, max_length=200)
 
 class RideStatusUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -498,6 +502,7 @@ def admin_list_pending_ride_requests(
             "currency": "NGN",
             "service_type": request.service_type,
             "load_description": request.load_description,
+            "pickup_note": request.pickup_note,
             **dispatch_summary(db, request),
             "status": request.status,
             "created_at": request.created_at.isoformat() if request.created_at else None,
@@ -1158,6 +1163,7 @@ def list_my_ride_requests(
             "created_at": ride_request.created_at,
             "service_type": ride_request.service_type,
             "load_description": ride_request.load_description,
+            "pickup_note": ride_request.pickup_note,
             "dispatch_status": ride_request.dispatch_status,
             "drivers_notified": live_offers.get(ride_request.id, 0),
             "quote_terms": ride_request.quote_terms,
@@ -1409,6 +1415,7 @@ def create_ride_request(
         status="requested",
         scheduled_for=scheduled_for,
         dispatch_status="scheduled" if scheduled_for else None,
+        pickup_note=clean_pickup_note(payload.pickup_note),
     )
     if custom is not None:
         request.pricing, request.distance_m = "distance", custom["meters"]
@@ -1662,6 +1669,7 @@ def list_driver_rides(
             "my_rating": my_rating(db, ride.id, current_user.id),
             "service_type": request.service_type,
             "load_description": request.load_description,
+            "pickup_note": request.pickup_note,
             "scheduled_for": iso_utc(request.scheduled_for),
             "chat_unread": chat_unread(db, ride, current_user),
             "pickup_point": _point_or_none(request_point(db, request, "origin")),

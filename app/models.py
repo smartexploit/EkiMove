@@ -170,6 +170,8 @@ class RideRequest(Base):
     # "ride" (fixed fare) or "haulage" (loads/luggage, priced by quote).
     service_type: Mapped[str] = mapped_column(String(16), default="ride", server_default="ride", nullable=False, index=True)
     load_description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # How to find the passenger: "beside the blue gate, opposite the filling station".
+    pickup_note: Mapped[str | None] = mapped_column(String(200), nullable=True)
     scheduled_for: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     quote_terms: Mapped[str | None] = mapped_column(Text, nullable=True)
     quoted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

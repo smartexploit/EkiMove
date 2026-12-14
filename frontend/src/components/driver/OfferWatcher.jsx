@@ -188,6 +188,7 @@ export default function OfferWatcher() {
           {vehicleLabel(offer.vehicle_type)} · {offer.passenger_count} {offer.passenger_count === 1 ? 'passenger' : 'passengers'}
           {distanceText(offer.distance_m) ? ` · Pickup ${distanceText(offer.distance_m)}` : ''}
         </p>
+        {offer.pickup_note && <p className="offer-meta">Pickup note: {offer.pickup_note}</p>}
         {offer.load_description && <p className="offer-meta">Load: {offer.load_description}</p>}
         <div className="offer-money">
           <div>
