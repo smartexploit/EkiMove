@@ -1,0 +1,170 @@
+# Nightly database copy, kept outside Neon, and proved restorable every night.
+#
+# What it does, every night at 02:00 in Lagos:
+#   1. Saves a full copy of the EkiMove database (pg_dump).
+#   2. Restores that copy into a throwaway database on the GitHub runner and
+#      checks the main tables came back. A copy that can't be restored fails
+#      the job, so you hear about it (GitHub emails the repository owner when
+#      a scheduled job fails).
+#   3. Encrypts the copy (AES-256) with BACKUP_PASSPHRASE and keeps it for
+#      30 days as a download on the job's page. Nothing unencrypted leaves
+#      the runner, and the job prints no names, numbers or addresses: this
+#      repository is public, so its job logs are too.
+#   4. Writes the time of the last good copy into the database, which the
+#      admin Launch checklist shows.
+#
+# Needs two repository secrets (Settings > Secrets and variables > Actions):
+#   DATABASE_URL        the same database address the Render API uses
+#   BACKUP_PASSPHRASE   a long password only you keep (store it in a password
+#                       manager; without it the copies can't be opened)
+# Until both are set, the job does nothing and says so.
+#
+# To restore a copy: see scripts/restore_database_backup.sh.
+name: Nightly database backup
+
+on:
+  schedule:
+    - cron: "0 1 * * *" # 01:00 UTC = 2 am in Lagos, the quietest hour
+  workflow_dispatch: # "Run workflow" button, to test it or take a copy before a big change
+
+permissions:
+  contents: read
+  actions: write # to keep the encrypted copy as a download
+
+concurrency:
+  group: nightly-database-backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      DATABASE_URL: ${{ secrets.DATABASE_URL }}
+      BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+    steps:
+      - name: Check the secrets are set
+        id: ready
+        run: |
+          if [ -z "$DATABASE_URL" ] || [ -z "$BACKUP_PASSPHRASE" ]; then
+            echo "::warning::DATABASE_URL and BACKUP_PASSPHRASE must both be set in this repository's secrets. No backup was taken."
+            echo "go=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "${#BACKUP_PASSPHRASE}" -lt 20 ]; then
+            echo "::error::BACKUP_PASSPHRASE is too short. Use at least 20 characters."
+            exit 1
+          fi
+          echo "go=true" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare the database address
+        if: steps.ready.outputs.go == 'true'
+        run: |
+          # The API's address may use SQLAlchemy's "postgresql+psycopg://" form;
+          # the Postgres tools want plain "postgresql://".
+          url="${DATABASE_URL/postgresql+psycopg:\/\//postgresql://}"
+          url="${url/postgres+psycopg:\/\//postgresql://}"
+          echo "::add-mask::$url"
+          echo "PGURL=$url" >> "$GITHUB_ENV"
+
+      - name: Install Postgres tools matching the database
+        if: steps.ready.outputs.go == 'true'
+        run: |
+          # Errors are hidden because they can contain the database's host name.
+          num=$(psql "$PGURL" -tAc "show server_version_num" 2>/dev/null) || {
+            echo "::error::Could not connect to the database. Check DATABASE_URL, and that the database is running."
+            exit 1
+          }
+          major=$((num / 10000))
+          echo "PGMAJOR=$major" >> "$GITHUB_ENV"
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -fsSo /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update -qq > /dev/null
+          sudo apt-get install -y -qq "postgresql-client-$major" > /dev/null
+          echo "Postgres $major tools installed."
+
+      - name: Take the copy
+        if: steps.ready.outputs.go == 'true'
+        run: |
+          export PATH="/usr/lib/postgresql/$PGMAJOR/bin:$PATH"
+          mkdir -p "$RUNNER_TEMP/backup" && chmod 700 "$RUNNER_TEMP/backup"
+          pg_dump "$PGURL" --format=custom --no-owner --no-privileges \
+            --file "$RUNNER_TEMP/backup/ekimove.dump" 2>/dev/null || {
+            echo "::error::The database copy failed."
+            exit 1
+          }
+          echo "Copy taken: $(du -h "$RUNNER_TEMP/backup/ekimove.dump" | cut -f1)."
+
+      - name: Prove the copy restores
+        if: steps.ready.outputs.go == 'true'
+        run: |
+          export PATH="/usr/lib/postgresql/$PGMAJOR/bin:$PATH"
+          docker run -d --name restore-test -e POSTGRES_PASSWORD=restore-test -p 55432:5432 \
+            "postgres:$PGMAJOR" > /dev/null
+          for i in $(seq 1 30); do
+            pg_isready -h localhost -p 55432 -q && break
+            sleep 2
+          done
+          test_url="postgresql://postgres:restore-test@localhost:55432/postgres"
+          pg_restore --no-owner --no-privileges --exit-on-error -d "$test_url" \
+            "$RUNNER_TEMP/backup/ekimove.dump" 2>/dev/null || {
+            echo "::error::The copy could not be restored. It is not a usable backup."
+            exit 1
+          }
+          # The copy must hold the database version and the main tables with
+          # data in them, and no more rows than the live database has now.
+          q() { psql "$1" -tAc "$2" 2>/dev/null; }
+          live_version=$(q "$PGURL" "select version_num from alembic_version")
+          copy_version=$(q "$test_url" "select version_num from alembic_version")
+          if [ -z "$copy_version" ] || [ "$copy_version" != "$live_version" ]; then
+            echo "::error::The restored copy is at a different database version from the live one."
+            exit 1
+          fi
+          for table in users ride_requests rides payments earning_entries app_settings; do
+            copy=$(q "$test_url" "select count(*) from $table")
+            live=$(q "$PGURL" "select count(*) from $table")
+            if [ -z "$copy" ] || [ -z "$live" ] || [ "$copy" -gt "$live" ]; then
+              echo "::error::The $table table did not come back correctly."
+              exit 1
+            fi
+          done
+          users=$(q "$test_url" "select count(*) from users")
+          if [ "$users" -lt 1 ]; then
+            echo "::error::The restored copy has no accounts in it."
+            exit 1
+          fi
+          docker rm -f restore-test > /dev/null
+          echo "Restore test passed."
+
+      - name: Encrypt the copy
+        if: steps.ready.outputs.go == 'true'
+        run: |
+          cd "$RUNNER_TEMP/backup"
+          printf '%s' "$BACKUP_PASSPHRASE" > passphrase && chmod 600 passphrase
+          gpg --batch --yes --quiet --pinentry-mode loopback --passphrase-file passphrase \
+            --symmetric --cipher-algo AES256 --output "ekimove-$(date -u +%Y-%m-%d).dump.gpg" ekimove.dump
+          shred -u passphrase ekimove.dump
+          echo "NAME=ekimove-database-$(date -u +%Y-%m-%d)" >> "$GITHUB_ENV"
+
+      - name: Keep the encrypted copy for 30 days
+        if: steps.ready.outputs.go == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.NAME }}
+          path: ${{ runner.temp }}/backup/*.dump.gpg
+          retention-days: 30
+          if-no-files-found: error
+          compression-level: 0 # already compressed and encrypted
+
+      - name: Record the backup for the admin checklist
+        if: steps.ready.outputs.go == 'true'
+        run: |
+          export PATH="/usr/lib/postgresql/$PGMAJOR/bin:$PATH"
+          size=$(stat -c %s "$RUNNER_TEMP"/backup/*.dump.gpg)
+          value=$(printf '{"at":"%s","bytes":%s,"run":"%s"}' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$size" "$GITHUB_RUN_ID")
+          psql "$PGURL" -q -v ON_ERROR_STOP=1 -v v="$value" > /dev/null 2>&1 <<'SQL' || echo "::warning::The backup is safe, but its time could not be recorded for the admin checklist."
+          insert into app_settings (key, value, updated_at) values ('last_database_backup', :'v', now())
+          on conflict (key) do update set value = excluded.value, updated_at = now();
+          SQL
+          echo "Backup recorded."

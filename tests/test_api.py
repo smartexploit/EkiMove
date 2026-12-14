@@ -9243,3 +9243,31 @@ def test_pickup_note_set_at_booking_shown_to_driver_and_editable_until_pickup(cl
         client.patch(f"/api/v1/driver/rides/{ride_id}/status", json=body, headers=driver_headers)
     assert client.put(url, json={"note": "too late"}, headers=passenger_headers).status_code == 409
     assert client.put(url, json={"note": ""}, headers=passenger_headers).status_code == 409
+
+
+def test_launch_checklist_shows_the_nightly_backup(client):
+    import json as _json
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    from app.models import AppSetting
+    admin = login(client, *ADMIN_LOGIN)
+
+    def item():
+        items = client.get("/api/v1/admin/launch-checklist", headers=admin).json()["items"]
+        return next(i for i in items if i["key"] == "nightly_backup")
+
+    assert item()["status"] == "warn" and "BACKUP_PASSPHRASE" in item()["fix"]
+    with session_for(client) as db:
+        recent = (_dt.now(_tz.utc) - _td(hours=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        db.add(AppSetting(key="last_database_backup", value=_json.dumps({"at": recent, "bytes": 3_145_728, "run": "9"})))
+        db.commit()
+    fresh = item()
+    assert fresh["status"] == "ok" and "3.0 MB" in fresh["detail"] and fresh["fix"] == ""
+    with session_for(client) as db:
+        old = (_dt.now(_tz.utc) - _td(hours=50)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        db.get(AppSetting, "last_database_backup").value = _json.dumps({"at": old, "bytes": 10, "run": "9"})
+        db.commit()
+    assert item()["status"] == "fail"
+    with session_for(client) as db:
+        db.get(AppSetting, "last_database_backup").value = "not json"
+        db.commit()
+    assert item()["status"] == "warn"

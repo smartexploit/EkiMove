@@ -7,6 +7,9 @@ sensible; it never returns keys, tokens or passwords.
 
 from __future__ import annotations
 
+import json
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, Depends
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -33,6 +36,40 @@ def _count(db: Session, query) -> int:
     return db.scalar(query) or 0
 
 
+BACKUP_KEY = "last_database_backup"
+BACKUP_STALE_HOURS = 36
+
+
+def last_backup(db: Session) -> dict | None:
+    row = db.get(AppSetting, BACKUP_KEY)
+    if row is None:
+        return None
+    try:
+        data = json.loads(row.value)
+        at = datetime.fromisoformat(str(data["at"]).replace("Z", "+00:00"))
+    except (ValueError, KeyError, TypeError):
+        return None
+    return {"at": at if at.tzinfo else at.replace(tzinfo=timezone.utc), "bytes": int(data.get("bytes") or 0)}
+
+
+def nightly_backup_item(db: Session, group: str) -> dict:
+    """The nightly encrypted copy (GitHub Actions) and when it last worked."""
+    fix = ("In GitHub, add the repository secrets DATABASE_URL and BACKUP_PASSPHRASE, then run "
+           "Actions > Nightly database backup once. If it ran and failed, open the run to see why.")
+    backup = last_backup(db)
+    if backup is None:
+        return _item(group, "nightly_backup", "Nightly database copy", WARN,
+                     "No database copy has been recorded yet.", fix)
+    hours = (datetime.now(timezone.utc) - backup["at"]).total_seconds() / 3600
+    when = backup["at"].strftime("%d %b %Y, %H:%M UTC")
+    size = f"{backup['bytes'] / 1_048_576:.1f} MB"
+    if hours > BACKUP_STALE_HOURS:
+        return _item(group, "nightly_backup", "Nightly database copy", FAIL,
+                     f"The last good copy is from {when}, more than a day and a half ago.", fix)
+    return _item(group, "nightly_backup", "Nightly database copy", OK,
+                 f"Last good copy {when} ({size}, encrypted, restore-tested, kept 30 days).")
+
+
 def checklist(db: Session) -> list[dict]:
     items: list[dict] = []
     add = items.append
@@ -49,13 +86,15 @@ def checklist(db: Session) -> list[dict]:
               "PostgreSQL is connected." if postgres else "The API is using a local SQLite file, which is lost on "
                                                           "every deploy.",
               "Create a Render PostgreSQL database and set DATABASE_URL on the API."))
-    add(_item(g, "database_plan", "Database plan and backups", MANUAL,
-              "Render's free database is deleted after 30 days and has no backups.",
-              "Upgrade the database to a paid plan (Basic, about $6/month) before launch so it keeps your data and "
-              "takes daily backups."))
+    add(_item(g, "database_plan", "Database plan (Neon)", MANUAL,
+              "On Neon's Free plan the database can only be rewound 6 hours, and it pauses if it uses up its "
+              "monthly allowance.",
+              "Move the Neon project to the Launch plan and set Settings > Instant restore to 7 days."))
+    add(nightly_backup_item(db, g))
     add(_item(g, "server_plan", "Always-on API server", MANUAL,
               "On the free plan the API sleeps after 15 minutes, so the first booking can take up to a minute.",
-              "Upgrade ekimove-api to the Starter plan (about $7/month) so riders never wait for it to wake up."))
+              "Upgrade ekimove-api to the Starter plan so riders never wait for it to wake up, and set its Health "
+              "Check Path to /health/database so Render restarts it if it loses the database."))
     secret = settings.jwt_secret_key or ""
     add(_item(g, "jwt", "Sign-in secret", OK if len(secret) >= 32 else FAIL,
               "A strong sign-in secret is set." if len(secret) >= 32 else "The sign-in secret is missing or too short.",
