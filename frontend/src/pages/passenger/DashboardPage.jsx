@@ -76,7 +76,7 @@ export default function DashboardPage() {
           <span className="row" style={{ gap: 12, flexWrap: 'nowrap' }}>
             <span className="instant-icon" aria-hidden="true"><Bus size={20} /></span>
             <span className="stack stack-sm">
-              <strong>Travelling home for the holidays?</strong>
+              <strong>Holiday travel</strong>
               <span className="muted small">Book a seat home for the holidays: Lagos, Ibadan, Akure and more.</span>
             </span>
           </span>

@@ -570,7 +570,7 @@ export default function TravelPage() {
   const past = tickets.list.filter((t) => !['awaiting_payment', 'reserved', 'paid'].includes(t.status)).slice(0, 5)
 
   return (
-    <AppShell title="Travel home"
+    <AppShell title="Holiday travel"
       description="Book a seat home for the holidays with a verified EkiMove driver. Pay in full or a deposit, and get your ticket by email.">
       <div className="stack stack-lg">
         <Alert tone="error">{error}</Alert>
