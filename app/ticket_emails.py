@@ -81,7 +81,8 @@ def _lines_and_rows(db: Session, booking: TravelBooking, dep: TravelDeparture, k
 
     rows = [
         ("Ticket code", booking.ticket_code),
-        ("From", f"{dep.origin} (pickup: {dep.pickup_spot})"),
+        (("From", f"{dep.origin}. Home pickup at {booking.pickup_address}")
+         if booking.pickup_mode == "home" else ("From", f"{dep.origin} (pickup: {dep.pickup_spot})")),
         ("To", dep.destination + (f" (drop-off: {dep.drop_off})" if dep.drop_off else "")),
         ("Departure", _when(dep.departs_at)),
         ("Travellers", ", ".join(booking.traveller_names or [])),
@@ -112,6 +113,9 @@ def _lines_and_rows(db: Session, booking: TravelBooking, dep: TravelDeparture, k
                      f"{_when(balance_deadline(dep))}. You can only board once your seat is fully paid.")
     elif booking.status == "paid":
         notes.append("Your seat is fully paid. Show your ticket code to the driver when you board.")
+    if booking.pickup_mode == "home":
+        notes.append(f"Your driver collects you at your address at {_when(dep.departs_at)}. Be ready a few "
+                     "minutes early. You'll get a message when the driver is on the way.")
     notes.append("Keep your ticket code private. Only show it to your driver at boarding.")
     notes.append("EkiMove holds your payment. The driver is paid only after the trip is completed.")
     notes.append(f"Free cancellation with a full refund until {_when(refund_cutoff(dep))}. "

@@ -5525,3 +5525,14 @@ a.chip {
 .driver-preview svg {
   flex-shrink: 0;
 }
+
+/* Holiday travel: home pickup for private trips */
+.manifest-list li { flex-wrap: wrap; }
+.manifest-list li .home-pickup-card {
+  flex-basis: 100%;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line);
+}
+.home-pickup-line { display: flex; gap: 6px; align-items: flex-start; margin: 0; }
+.home-pickup-line svg { flex: none; margin-top: 2px; }
+.home-pickup textarea.input { resize: vertical; min-height: 64px; }

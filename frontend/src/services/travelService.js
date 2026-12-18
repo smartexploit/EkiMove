@@ -10,6 +10,7 @@ export const getDepartures = () => apiRequest('/api/v1/travel/departures')
 export const bookSeats = (body) => post('/api/v1/travel/bookings', body)
 export const getMyTickets = () => apiRequest('/api/v1/travel/bookings')
 export const cancelTicket = (id) => post(`/api/v1/travel/bookings/${id}/cancel`)
+export const changeTicketPickup = (id, body) => put(`/api/v1/travel/bookings/${id}/pickup`, body)
 export const startTicketCard = (id, email) => post(`/api/v1/travel/bookings/${id}/card`, { customer_email: email })
 export const verifyTicketCard = (id) => post(`/api/v1/travel/bookings/${id}/card/verify`)
 
@@ -31,6 +32,7 @@ export const getTravelReport = (query) => apiRequest(`/api/v1/admin/travel/repor
 export const getMyBusTrips = () => apiRequest('/api/v1/driver/travel')
 export const driverCheckIn = (id, code) => post(`/api/v1/driver/travel/${id}/check-in`, { code })
 export const driverTripStatus = (id, status) => post(`/api/v1/driver/travel/${id}/status`, { status })
+export const driverOnMyWay = (bookingId) => post(`/api/v1/driver/travel/bookings/${bookingId}/on-my-way`)
 
 // Safety: family link and live bus
 export const shareBusTrip = (id) => post(`/api/v1/travel/bookings/${id}/share`)

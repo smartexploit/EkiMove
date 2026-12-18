@@ -9395,6 +9395,89 @@ def test_a_private_trip_needs_an_empty_car_and_buses_are_seats_only(client):
     assert bus.status_code == 422 and "Buses are booked by the seat" in bus.json()["detail"]
 
 
+def test_a_private_car_can_collect_the_group_at_home_in_ado_ekiti(client, sent_emails):
+    admin = login(client, *ADMIN_LOGIN)
+    driver = login(client, *DRIVER_LOGIN)
+    car_id = _travel_vehicle(client, "car", "EKT-HOM-01", 4)
+    dep = _travel_departure(client, admin, origin="Ado-Ekiti", destination="Lagos", seats_total=4,
+                            price_per_seat="15000", private_price="56000", home_pickup_fee="1500",
+                            deposit_percent=30, driver_id=_driver_id(client), vehicle_id=car_id)
+    listed = next(d for d in client.get("/api/v1/travel/departures").json()["departures"] if d["id"] == dep["id"])
+    assert listed["home_pickup_fee"] == "1500.00"
+
+    student = login(client, *PASSENGER_LOGIN)
+    # Home pickup is for private cars, needs a real address, and only inside Ado-Ekiti.
+    assert _book(client, student, dep["id"], pickup_mode="home",
+                 pickup_address="12 Ajilosun Street, blue gate").status_code == 409
+    assert _book(client, student, dep["id"], trip_type="private", pickup_mode="home",
+                 pickup_address="Ado").status_code == 422
+    far = _book(client, student, dep["id"], trip_type="private", pickup_mode="home",
+                pickup_address="Allen Avenue, Ikeja", pickup_latitude=6.6018, pickup_longitude=3.3515)
+    assert far.status_code == 422 and "only within Ado-Ekiti" in far.json()["detail"]
+
+    booked = _book(client, student, dep["id"], seats=2, trip_type="private", pickup_mode="home",
+                   names=["Ada Obi", "Tolu Obi"], option="deposit", email="ada@example.com",
+                   pickup_address="  12 Ajilosun Street,   blue gate opposite First Bank ",
+                   pickup_latitude=7.6301, pickup_longitude=5.2302)
+    assert booked.status_code == 201, booked.text
+    ticket = booked.json()["booking"]
+    assert ticket["amount_total"] == "57500.00" and ticket["due_now"] == "17250.00"
+    assert ticket["pickup_mode"] == "home" and ticket["pickup_fee"] == "1500.00"
+    assert ticket["pickup_address"] == "12 Ajilosun Street, blue gate opposite First Bank"
+    assert ticket["pickup_map_url"].endswith("destination=7.630100,5.230200")
+    assert ticket["can_change_pickup"] is True
+    assert "Home pickup at 12 Ajilosun Street" in sent_emails[-1]["text"]
+
+    # The passenger can fix the address before the driver sets off.
+    moved = client.put(f"/api/v1/travel/bookings/{ticket['id']}/pickup", headers=student,
+                       json={"pickup_address": "4 Okeyinmi Road, by the mosque"})
+    assert moved.status_code == 200 and moved.json()["pickup_address"] == "4 Okeyinmi Road, by the mosque"
+    assert moved.json()["pickup_map_url"] is None
+
+    paid = client.post(f"/api/v1/admin/travel/bookings/{ticket['id']}/payments", headers=admin,
+                       json={"amount": "57500", "method": "cash"})
+    assert paid.status_code == 200 and paid.json()["fully_paid"] is True
+
+    # The driver gets the address, a phone number and says they're on the way.
+    trip = next(t for t in client.get("/api/v1/driver/travel", headers=driver).json() if t["id"] == dep["id"])
+    row = trip["passengers"][0]
+    assert row["pickup_mode"] == "home" and row["pickup_address"].startswith("4 Okeyinmi") and row["phone"]
+    assert client.post(f"/api/v1/driver/location", headers=driver,
+                       json={"latitude": 7.62, "longitude": 5.22}).status_code == 200
+    on_way = client.post(f"/api/v1/driver/travel/bookings/{ticket['id']}/on-my-way", headers=driver)
+    assert on_way.status_code == 200 and on_way.json()["driver_on_way_at"]
+    mine = next(b for b in client.get("/api/v1/travel/bookings", headers=student).json()["bookings"]
+                if b["id"] == ticket["id"])
+    assert mine["driver_on_way_at"] and mine["bus_location"]["latitude"] == 7.62
+    assert mine["can_change_pickup"] is False
+    assert client.put(f"/api/v1/travel/bookings/{ticket['id']}/pickup", headers=student,
+                      json={"pickup_address": "Somewhere else entirely"}).status_code == 409
+
+    # The pickup fee goes to the driver in full; commission is only on the car price.
+    client.post(f"/api/v1/driver/travel/{dep['id']}/check-in", json={"code": ticket["ticket_code"]}, headers=driver)
+    client.post(f"/api/v1/driver/travel/{dep['id']}/status", json={"status": "departed"}, headers=driver)
+    assert client.post(f"/api/v1/driver/travel/{dep['id']}/status", json={"status": "completed"},
+                       headers=driver).status_code == 200
+    with session_for(client) as db:
+        entry = db.scalar(select(EarningEntry).where(EarningEntry.travel_departure_id == dep["id"]))
+        assert entry.gross == Decimal("57500.00") and entry.commission == Decimal("5600.00")
+        assert entry.amount == Decimal("51900.00")
+
+
+def test_home_pickup_needs_a_private_price_and_is_not_on_buses(client):
+    admin = login(client, *ADMIN_LOGIN)
+    no_private = client.post("/api/v1/admin/travel/departures", headers=admin, json={
+        "origin": "Ado-Ekiti", "pickup_spot": "Fajuyi Park", "destination": "Akure", "seats_total": 4,
+        "price_per_seat": "6000", "home_pickup_fee": "1500", "departs_at": "2099-12-20T07:00"})
+    assert no_private.status_code == 422 and "Home pickup is for private trips" in no_private.json()["detail"]
+    seats_only = _travel_departure(client, admin, origin="Ado-Ekiti", destination="Akure", seats_total=4,
+                                   price_per_seat="6000", private_price="22000")
+    student = login(client, *PASSENGER_LOGIN)
+    refused = _book(client, student, seats_only["id"], trip_type="private", pickup_mode="home",
+                    pickup_address="12 Ajilosun Street, blue gate")
+    assert refused.status_code == 409 and "Home pickup isn't offered" in refused.json()["detail"]
+
+
 def test_each_booking_emails_a_ticket_and_payment_sends_a_confirmation(client, paystack, sent_emails):
     admin = login(client, *ADMIN_LOGIN)
     student = login(client, *PASSENGER_LOGIN)

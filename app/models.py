@@ -980,6 +980,7 @@ class TravelDeparture(Base):
         CheckConstraint("seats_total >= 1", name="ck_travel_departures_seats"),
         CheckConstraint("price_per_seat >= 0", name="ck_travel_departures_price"),
         CheckConstraint("private_price IS NULL OR private_price >= 0", name="ck_travel_departures_private_price"),
+        CheckConstraint("home_pickup_fee IS NULL OR home_pickup_fee >= 0", name="ck_travel_departures_home_fee"),
         CheckConstraint("deposit_percent BETWEEN 10 AND 100", name="ck_travel_departures_deposit"),
     )
 
@@ -993,6 +994,8 @@ class TravelDeparture(Base):
     price_per_seat: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     # Cars only: the price to book the whole car (a private trip). None = shared seats only.
     private_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    # Private trips only: extra fee to collect the passenger at home in town. None = pickup point only.
+    home_pickup_fee: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     allow_deposit: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     deposit_percent: Mapped[int] = mapped_column(Integer, default=50, nullable=False)
     balance_due_hours: Mapped[int] = mapped_column(Integer, default=24, nullable=False)
@@ -1018,6 +1021,8 @@ class TravelBooking(Base):
                         name="ck_travel_bookings_status"),
         CheckConstraint("payment_option IN ('full', 'deposit')", name="ck_travel_bookings_option"),
         CheckConstraint("trip_type IN ('shared', 'private')", name="ck_travel_bookings_trip_type"),
+        CheckConstraint("pickup_mode IN ('spot', 'home')", name="ck_travel_bookings_pickup_mode"),
+        CheckConstraint("pickup_fee >= 0", name="ck_travel_bookings_pickup_fee"),
         CheckConstraint("seats BETWEEN 1 AND 10", name="ck_travel_bookings_seats"),
         CheckConstraint("amount_paid >= 0", name="ck_travel_bookings_paid"),
     )
@@ -1029,6 +1034,14 @@ class TravelBooking(Base):
     seats: Mapped[int] = mapped_column(Integer)
     # "shared" (pay per seat) or "private" (the whole car, nobody else on board).
     trip_type: Mapped[str] = mapped_column(String(8), default="shared", server_default="shared", nullable=False)
+    # "spot": meet at the departure's pickup point. "home": the driver collects a private trip at this address.
+    pickup_mode: Mapped[str] = mapped_column(String(8), default="spot", server_default="spot", nullable=False)
+    pickup_address: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    pickup_latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    pickup_longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    pickup_fee: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"), server_default="0",
+                                                nullable=False)
+    driver_on_way_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     traveller_names: Mapped[list] = mapped_column(JSON, default=list)
     payment_option: Mapped[str] = mapped_column(String(8), default="full", nullable=False)
     amount_total: Mapped[Decimal] = mapped_column(Numeric(12, 2))

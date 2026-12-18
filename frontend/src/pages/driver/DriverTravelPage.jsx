@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ArrowRight, Bus, CheckCircle2, LocateFixed } from 'lucide-react'
+import { ArrowRight, Bus, CheckCircle2, Home, LocateFixed, Navigation, Phone } from 'lucide-react'
 import AppShell from '../../layouts/AppShell.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import StatusBadge from '../../components/ui/StatusBadge.jsx'
-import { driverCheckIn, driverTripStatus, getMyBusTrips } from '../../services/travelService.js'
+import { driverCheckIn, driverOnMyWay, driverTripStatus, getMyBusTrips } from '../../services/travelService.js'
 import { shareLocation } from '../../services/dispatchService.js'
 
 const SEND_EVERY_MS = 15000
@@ -29,6 +29,46 @@ function useShareBusLocation(onRoad) {
   return onRoad ? state : 'idle'
 }
 import { travelTime } from '../../utils/travel.js'
+
+/** A private trip the driver collects at the passenger's home. */
+function HomePickup({ passenger, tripOpen, onChanged }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function onMyWay() {
+    setBusy(true)
+    setError('')
+    try {
+      await driverOnMyWay(passenger.booking_id)
+      onChanged()
+    } catch (err) {
+      setError(err.message || 'Could not update.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="stack stack-sm home-pickup-card">
+      <p className="small home-pickup-line"><Home size={15} aria-hidden="true" /> <span><strong>Home pickup:</strong> {passenger.pickup_address}</span></p>
+      <Alert tone="error">{error}</Alert>
+      <div className="row">
+        {passenger.pickup_map_url && (
+          <a className="btn btn-sm" href={passenger.pickup_map_url} target="_blank" rel="noreferrer">
+            <Navigation size={16} aria-hidden="true" /> Directions
+          </a>
+        )}
+        {passenger.phone && (
+          <a className="btn btn-sm" href={`tel:${passenger.phone}`}><Phone size={16} aria-hidden="true" /> Call</a>
+        )}
+        {tripOpen && !passenger.checked_in && (passenger.driver_on_way_at ? (
+          <span className="muted small">Passenger told you’re on the way.</span>
+        ) : (
+          <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={onMyWay}>I’m on my way</button>
+        ))}
+      </div>
+      {!passenger.pickup_map_url && <p className="muted small">No map pin. Use the address and landmark, and call if you can’t find it.</p>}
+    </div>
+  )
+}
 
 function BusTrip({ trip, onChanged }) {
   const [code, setCode] = useState('')
@@ -89,6 +129,9 @@ function BusTrip({ trip, onChanged }) {
             <span className="muted small">
               {p.fully_paid ? (p.checked_in ? 'Boarded' : 'Paid') : 'Balance not paid'}
             </span>
+            {p.pickup_mode === 'home' && (
+              <HomePickup passenger={p} tripOpen={['open', 'closed'].includes(trip.status)} onChanged={onChanged} />
+            )}
           </li>
         ))}
         {trip.passengers.length === 0 && <li className="muted">No confirmed passengers yet.</li>}
@@ -119,7 +162,9 @@ export default function DriverTravelPage() {
     }
   }, [])
 
-  const onRoad = trips.list.some((t) => t.status === 'departed')
+  // Share location on the road, and while driving to a home pickup so the passenger can follow the car.
+  const onRoad = trips.list.some((t) => t.status === 'departed'
+    || (['open', 'closed'].includes(t.status) && t.passengers.some((p) => p.driver_on_way_at && !p.checked_in)))
   const sharing = useShareBusLocation(onRoad)
 
   return (
@@ -127,7 +172,7 @@ export default function DriverTravelPage() {
       <div className="stack">
         <Alert tone="error">{error}</Alert>
         {sharing === 'on' && (
-          <p className="instant-status is-paid"><LocateFixed size={18} aria-hidden="true" /> Sharing your location with passengers’ families. Keep this page open until you arrive.</p>
+          <p className="instant-status is-paid"><LocateFixed size={18} aria-hidden="true" /> Sharing your location with your passengers and their families. Keep this page open until you arrive.</p>
         )}
         {sharing === 'off' && (
           <Alert tone="warning">Turn on location for EkiMove so families can follow the trip.</Alert>

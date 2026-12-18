@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { goToInterswitch } from '../../utils/interswitch.js'
-import { ArrowRight, BadgeCheck, Bus, Car, Clock, MapPin, Share2, ShieldCheck, Star, Ticket, Users } from 'lucide-react'
+import { ArrowRight, BadgeCheck, Bus, Car, Clock, Home, LocateFixed, MapPin, Share2, ShieldCheck, Star, Ticket, Users } from 'lucide-react'
 import AppShell from '../../layouts/AppShell.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import CopyButton from '../../components/ui/CopyButton.jsx'
@@ -12,7 +12,7 @@ import LazyMap from '../../components/map/LazyMap.jsx'
 import { whenVisible } from '../../utils/whenVisible.js'
 import { getStoredUser } from '../../services/authService.js'
 import {
-  bookSeats, cancelTicket, getDepartures, getMyTickets, shareBusTrip, stopSharingBusTrip,
+  bookSeats, cancelTicket, changeTicketPickup, getDepartures, getMyTickets, shareBusTrip, stopSharingBusTrip,
   startTicketCard, verifyTicketCard,
 } from '../../services/travelService.js'
 import { formatNaira } from '../../utils/format.js'
@@ -47,9 +47,57 @@ function MoneyPromise({ company, departure }) {
   )
 }
 
+/** Address, landmark and an optional GPS pin for a home pickup in Ado-Ekiti. */
+function HomePickupFields({ address, onAddress, pin, onPin }) {
+  const [state, setState] = useState(pin ? 'pinned' : 'idle')
+  function locate() {
+    if (!navigator.geolocation) {
+      setState('unavailable')
+      return
+    }
+    setState('finding')
+    navigator.geolocation.getCurrentPosition(
+      (position) => {
+        onPin({ latitude: position.coords.latitude, longitude: position.coords.longitude })
+        setState('pinned')
+      },
+      () => setState('denied'),
+      { enableHighAccuracy: true, timeout: 20000, maximumAge: 30000 },
+    )
+  }
+  return (
+    <div className="stack stack-sm home-pickup">
+      <label className="field">
+        <span className="field-label">Pickup address and a landmark</span>
+        <textarea className="input" rows={2} required minLength={8} maxLength={200} value={address}
+          onChange={(event) => onAddress(event.target.value)}
+          placeholder="e.g. 12 Ajilosun Street, blue gate opposite First Bank" />
+      </label>
+      <div className="row" style={{ alignItems: 'center' }}>
+        <button type="button" className="btn btn-sm" onClick={locate} disabled={state === 'finding'}>
+          <LocateFixed size={16} aria-hidden="true" /> {pin ? 'Pin my location again' : 'Use my current location'}
+        </button>
+        {pin && (
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => { onPin(null); setState('idle') }}>Remove pin</button>
+        )}
+      </div>
+      <p className="muted small" role="status">
+        {state === 'finding' && 'Finding your location…'}
+        {state === 'pinned' && pin && 'Location pinned. The driver gets directions straight to this spot.'}
+        {state === 'idle' && !pin && 'Only if you are at the pickup address now. It helps the driver find you.'}
+        {state === 'denied' && 'Location is off for EkiMove. Your address and landmark are enough; the driver will call you.'}
+        {state === 'unavailable' && 'This phone can’t share its location. Your address and landmark are enough.'}
+      </p>
+    </div>
+  )
+}
+
 function BookingForm({ departure, user, company, onBooked, onClose }) {
   const [seats, setSeats] = useState(1)
   const [trip, setTrip] = useState('shared')
+  const [pickup, setPickup] = useState('spot')
+  const [address, setAddress] = useState('')
+  const [pin, setPin] = useState(null)
   const [email, setEmail] = useState(user?.email || '')
   const [names, setNames] = useState([user?.full_name || ''])
   const [option, setOption] = useState(departure.deposit_available ? 'deposit' : 'full')
@@ -60,8 +108,12 @@ function BookingForm({ departure, user, company, onBooked, onClose }) {
   const [error, setError] = useState('')
 
   const isPrivate = trip === 'private'
-  const total = isPrivate ? Number(departure.private_price) : Number(departure.price_per_seat) * seats
-  const deposit = isPrivate ? Number(departure.private_deposit) : Number(departure.deposit_per_seat) * seats
+  const homeOffered = isPrivate && departure.home_pickup_fee != null
+  const isHome = homeOffered && pickup === 'home'
+  const fee = isHome ? Number(departure.home_pickup_fee) : 0
+  const total = (isPrivate ? Number(departure.private_price) : Number(departure.price_per_seat) * seats) + fee
+  const deposit = (isPrivate ? Number(departure.private_deposit) : Number(departure.deposit_per_seat) * seats)
+    + Math.round(fee * departure.deposit_percent) / 100
   const maxSeats = Math.min(MAX_SEATS, isPrivate ? departure.seats_total : departure.seats_left)
 
   function changeTrip(next) {
@@ -85,6 +137,10 @@ function BookingForm({ departure, user, company, onBooked, onClose }) {
         departure_id: departure.id, seats, trip_type: trip, traveller_names: names.map((n) => n.trim()),
         payment_option: option, matric_number: matric.trim() || null, kin_phone: kin.trim() || null,
         share_with_school: share && Boolean(matric.trim()), email: email.trim(),
+        pickup_mode: isHome ? 'home' : 'spot',
+        ...(isHome ? {
+          pickup_address: address.trim(), pickup_latitude: pin?.latitude ?? null, pickup_longitude: pin?.longitude ?? null,
+        } : {}),
       })
       onBooked(data.booking)
     } catch (err) {
@@ -119,6 +175,26 @@ function BookingForm({ departure, user, company, onBooked, onClose }) {
           </label>
         </fieldset>
       )}
+      {homeOffered && (
+        <fieldset className="choice-list">
+          <legend className="choice-legend">Where should the car pick you up?</legend>
+          <label className="choice">
+            <input type="radio" name={`pickup-${departure.id}`} checked={!isHome} onChange={() => setPickup('spot')} />
+            <span className="choice-body">
+              <span className="choice-title">At the pickup point: free</span>
+              <span className="choice-sub">Meet the car at {departure.pickup_spot}.</span>
+            </span>
+          </label>
+          <label className="choice">
+            <input type="radio" name={`pickup-${departure.id}`} checked={isHome} onChange={() => setPickup('home')} />
+            <span className="choice-body">
+              <span className="choice-title">At my place in Ado-Ekiti: <span style={{ whiteSpace: 'nowrap' }}>+{naira(departure.home_pickup_fee)}</span></span>
+              <span className="choice-sub">The driver comes to your door. You get a message when they’re on the way.</span>
+            </span>
+          </label>
+        </fieldset>
+      )}
+      {isHome && <HomePickupFields address={address} onAddress={setAddress} pin={pin} onPin={setPin} />}
       <label className="field">
         <span className="field-label">{isPrivate ? 'How many people are travelling?' : 'Seats'}</span>
         <select className="select" value={seats} onChange={(event) => changeSeats(event.target.value)}>
@@ -421,6 +497,15 @@ function LiveTrip({ ticket, onChanged }) {
           {ticket.bus.driver_name ? ` · Driver ${ticket.bus.driver_name}` : ''}
         </p>
       )}
+      {ticket.driver_on_way_at && ['open', 'closed'].includes(dep.status) && (
+        <>
+          <p className="instant-status">
+            Your driver is on the way to your address. Have your ticket code ready.
+            {ticket.bus_location ? ` Location updated ${minutesAgo(ticket.bus_location.updated_at)}.` : ' Waiting for the car’s location.'}
+          </p>
+          {markers.length > 0 && <LazyMap markers={markers} height={240} label="Where your car is" />}
+        </>
+      )}
       {dep.status === 'departed' && (
         <>
           <p className="instant-status">
@@ -447,6 +532,45 @@ function LiveTrip({ ticket, onChanged }) {
       )}
       {link && !ended && <p className="muted small">Trip sharing is on: anyone with your link can follow your trip until you arrive.</p>}
     </div>
+  )
+}
+
+function ChangePickup({ ticket, onChanged }) {
+  const [open, setOpen] = useState(false)
+  const [address, setAddress] = useState(ticket.pickup_address || '')
+  const [pin, setPin] = useState(ticket.pickup_latitude != null
+    ? { latitude: ticket.pickup_latitude, longitude: ticket.pickup_longitude } : null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function save(event) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      await changeTicketPickup(ticket.id, {
+        pickup_address: address.trim(), pickup_latitude: pin?.latitude ?? null, pickup_longitude: pin?.longitude ?? null,
+      })
+      setOpen(false)
+      onChanged()
+    } catch (err) {
+      setError(err.message || 'Could not change the address.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (!open) {
+    return <div><button type="button" className="btn btn-ghost btn-sm" onClick={() => setOpen(true)}>Change pickup address</button></div>
+  }
+  return (
+    <form className="stack stack-sm" onSubmit={save}>
+      <Alert tone="error">{error}</Alert>
+      <HomePickupFields address={address} onAddress={setAddress} pin={pin} onPin={setPin} />
+      <div className="row">
+        <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>{busy ? 'Saving…' : 'Save address'}</button>
+        <button type="button" className="btn btn-ghost btn-sm" onClick={() => setOpen(false)}>Cancel</button>
+      </div>
+      <p className="muted small">You can change it until 2 hours before departure.</p>
+    </form>
   )
 }
 
@@ -489,7 +613,11 @@ function TicketCard({ ticket, payment, onChanged }) {
         </div>
       </div>
       <dl className="travel-facts">
-        <div><dt><MapPin size={15} aria-hidden="true" /> Pickup</dt><dd>{dep.pickup_spot}</dd></div>
+        {ticket.pickup_mode === 'home' ? (
+          <div><dt><Home size={15} aria-hidden="true" /> Home pickup</dt><dd>{ticket.pickup_address}</dd></div>
+        ) : (
+          <div><dt><MapPin size={15} aria-hidden="true" /> Pickup</dt><dd>{dep.pickup_spot}</dd></div>
+        )}
         <div><dt><Users size={15} aria-hidden="true" /> {ticket.seats > 1 ? 'Travellers' : 'Traveller'}</dt><dd>{ticket.traveller_names.join(', ')}</dd></div>
         {ticket.trip_type === 'private' && (
           <div><dt><Car size={15} aria-hidden="true" /> Trip</dt><dd>Private car, just your group</dd></div>
@@ -507,6 +635,7 @@ function TicketCard({ ticket, payment, onChanged }) {
           {ticket.checked_in ? 'You’ve boarded. Safe journey!' : 'Show this ticket code to your driver when you board. Keep it private.'}
         </p>
       )}
+      {ticket.can_change_pickup && <ChangePickup ticket={ticket} onChanged={onChanged} />}
       {['reserved', 'paid'].includes(ticket.status) && <LiveTrip ticket={ticket} onChanged={onChanged} />}
       {ticket.ticket_email && (
         <p className="muted small">Ticket emailed to {ticket.ticket_email}.</p>

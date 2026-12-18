@@ -16,7 +16,7 @@ const SCHOOLS = ['Ado-Ekiti', 'EKSU', 'FUOYE', 'FUTIA']
 const CITIES = ['Lagos', 'Ibadan', 'Akure', 'Abeokuta', 'Abuja']
 const EMPTY = {
   origin: 'Ado-Ekiti', pickup_spot: '', destination: '', drop_off: '', departs_at: '', seats_total: 4,
-  price_per_seat: '', private_price: '', allow_deposit: true, deposit_percent: 30, balance_due_hours: 0, refund_cutoff_hours: 24,
+  price_per_seat: '', private_price: '', home_pickup_fee: '', allow_deposit: true, deposit_percent: 30, balance_due_hours: 0, refund_cutoff_hours: 24,
   operator_name: '', driver_id: '', vehicle_id: '', notes: '',
 }
 
@@ -37,6 +37,7 @@ function DepartureForm({ initial, drivers, onSaved, onCancel }) {
     operator_name: initial.operator_name || '', notes: initial.notes || '', driver_id: initial.driver_id || '',
     vehicle_id: initial.vehicle_id || '', price_per_seat: Number(initial.price_per_seat),
     private_price: initial.private_price == null ? '' : Number(initial.private_price),
+    home_pickup_fee: initial.home_pickup_fee == null ? '' : Number(initial.home_pickup_fee),
   } : EMPTY))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -51,7 +52,7 @@ function DepartureForm({ initial, drivers, onSaved, onCancel }) {
     setForm((f) => ({
       ...f, vehicle_id: event.target.value,
       ...(vehicle ? { seats_total: vehicle.seats } : {}),
-      ...(vehicle?.kind === 'bus' ? { private_price: '' } : {}),
+      ...(vehicle?.kind === 'bus' ? { private_price: '', home_pickup_fee: '' } : {}),
     }))
   }
   const chosen = (driver?.buses || []).find((v) => String(v.vehicle_id) === String(form.vehicle_id))
@@ -65,6 +66,7 @@ function DepartureForm({ initial, drivers, onSaved, onCancel }) {
     const body = {
       ...form, seats_total: Number(form.seats_total), price_per_seat: String(form.price_per_seat),
       private_price: isBus || form.private_price === '' ? null : String(form.private_price),
+      home_pickup_fee: isBus || form.private_price === '' || form.home_pickup_fee === '' ? null : String(form.home_pickup_fee),
       deposit_percent: Number(form.deposit_percent), balance_due_hours: Number(form.balance_due_hours),
       refund_cutoff_hours: Number(form.refund_cutoff_hours), drop_off: form.drop_off || null,
       operator_name: form.operator_name || null, notes: form.notes || null,
@@ -126,6 +128,15 @@ function DepartureForm({ initial, drivers, onSaved, onCancel }) {
               Lets one person book the whole car while no seats are sold.
               {fullCar > 0 ? ` All ${form.seats_total} seats come to ${naira(fullCar)}; a fair private price is about that.` : ''}
               {' '}Leave empty to sell seats only.
+            </span></label>
+        )}
+        {!isBus && form.private_price !== '' && (
+          <label className="field"><span className="field-label">Home pickup fee in Ado-Ekiti (₦, optional)</span>
+            <input className="input" type="number" min="0" step="50" value={form.home_pickup_fee} onChange={set('home_pickup_fee')}
+              placeholder="1500" />
+            <span className="field-hint">
+              Private trips only. The driver collects the group at their address and keeps all of this fee for fuel.
+              Leave empty if everyone meets at the pickup point.
             </span></label>
         )}
         <label className="field"><span className="field-label">Operator or company (optional)</span>
@@ -190,6 +201,7 @@ function DepartureCard({ dep, onOpen, onEdit, onChanged }) {
             {dep.driver_name ? `${dep.driver_name}${dep.plate_number ? ` · ${dep.plate_number}` : ''}` : 'No driver yet'}
             {dep.operator_name ? ` · ${dep.operator_name}` : ''} · {naira(dep.price_per_seat)} a seat
             {dep.private_price ? ` · ${naira(dep.private_price)} whole car` : ''}
+            {dep.home_pickup_fee ? ` · home pickup ${naira(dep.home_pickup_fee)}` : ''}
           </p>
         </div>
       </div>
@@ -257,6 +269,13 @@ function BookingRow({ row, onChanged }) {
         Booked by {row.booked_by} · {row.phone || 'no phone'}{row.matric_number ? ` · ${row.matric_number}` : ''}
         {row.kin_phone ? ` · Guardian ${row.kin_phone}` : ''}{row.share_with_school ? ' · Agreed to share with school' : ''}
       </p>
+      {row.pickup_mode === 'home' && (
+        <p className="small">
+          Home pickup ({naira(row.pickup_fee)}): {row.pickup_address}
+          {row.pickup_map_url && <> · <a href={row.pickup_map_url} target="_blank" rel="noreferrer">Map</a></>}
+          {row.driver_on_way_at ? ' · Driver on the way' : ''}
+        </p>
+      )}
       <p className="small">
         Paid {naira(row.amount_paid)} of {naira(row.amount_total)}
         {Number(row.balance) > 0 && ['reserved', 'awaiting_payment'].includes(row.status) ? ` · Balance ${naira(row.balance)}` : ''}

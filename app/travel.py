@@ -111,6 +111,26 @@ def deposit_available(dep: TravelDeparture, now: datetime | None = None) -> bool
     return bool(dep.allow_deposit and dep.deposit_percent < 100 and (now or _now()) < balance_deadline(dep))
 
 
+HOME_PICKUP_RADIUS_KM = 15  # home pickup is for addresses in and around Ado-Ekiti only
+PICKUP_CHANGE_CUTOFF = timedelta(hours=2)  # the home address can change until this long before departure
+
+
+def _km_from_ado(lat: float, lng: float) -> float:
+    from app.geocode import ADO_EKITI_CENTER, _km  # avoid an import cycle
+    return _km(lat, lng, *ADO_EKITI_CENTER)
+
+
+def clean_pickup_address(text: str | None) -> str | None:
+    clean = " ".join(str(text or "").split())
+    return clean or None
+
+
+def maps_link(lat: float | None, lng: float | None) -> str | None:
+    if lat is None or lng is None:
+        return None
+    return f"https://www.google.com/maps/dir/?api=1&destination={lat:.6f},{lng:.6f}"
+
+
 def deposit_per_seat(dep: TravelDeparture) -> Decimal:
     return _money(Decimal(dep.price_per_seat) * dep.deposit_percent / 100)
 
@@ -218,9 +238,10 @@ def match_deposit(db: Session, deposit) -> TravelBooking | None:
 
 # ---------------------------------------------------------------- safety
 
-def bus_location(db: Session, dep: TravelDeparture) -> dict | None:
-    """Where the bus is: the driver's phone location while the bus is on the road."""
-    if dep.status != "departed" or dep.driver_id is None:
+def bus_location(db: Session, dep: TravelDeparture, on_way: bool = False) -> dict | None:
+    """Where the vehicle is: the driver's phone location while it is on the road, or on its way
+    to collect a home-pickup passenger."""
+    if dep.driver_id is None or not (dep.status == "departed" or (on_way and dep.status in ("open", "closed"))):
         return None
     driver = db.get(Driver, dep.driver_id)
     if driver is None or driver.last_latitude is None or driver.last_longitude is None:
@@ -299,9 +320,30 @@ def departure_view(db: Session, dep: TravelDeparture, now: datetime | None = Non
         "private_deposit": str(private_deposit(dep)) if private_ok else None,
         # The whole car can only be booked while nobody has a seat in it yet.
         "private_available": bool(private_ok and bookable and taken == 0),
+        "home_pickup_fee": (str(_money(dep.home_pickup_fee))
+                            if private_ok and dep.home_pickup_fee is not None else None),
         "operator_name": dep.operator_name, "notes": dep.notes, "status": dep.status,
         "driver": _driver_preview(db, dep),
     }
+
+
+def pickup_view(booking: TravelBooking) -> dict:
+    home = booking.pickup_mode == "home"
+    return {
+        "pickup_mode": booking.pickup_mode,
+        "pickup_address": booking.pickup_address if home else None,
+        "pickup_latitude": booking.pickup_latitude if home else None,
+        "pickup_longitude": booking.pickup_longitude if home else None,
+        "pickup_map_url": maps_link(booking.pickup_latitude, booking.pickup_longitude) if home else None,
+        "pickup_fee": str(_money(booking.pickup_fee)),
+        "driver_on_way_at": _iso(booking.driver_on_way_at),
+    }
+
+
+def can_change_pickup(dep: TravelDeparture, booking: TravelBooking, now: datetime | None = None) -> bool:
+    now = now or _now()
+    return (booking.pickup_mode == "home" and booking.status in ACTIVE and dep.status in ("open", "closed")
+            and booking.driver_on_way_at is None and now < _aware(dep.departs_at) - PICKUP_CHANGE_CUTOFF)
 
 
 def booking_view(db: Session, booking: TravelBooking, dep: TravelDeparture | None = None) -> dict:
@@ -328,7 +370,10 @@ def booking_view(db: Session, booking: TravelBooking, dep: TravelDeparture | Non
         "created_at": _iso(booking.created_at),
         "departure": departure_view(db, dep, now),
         "bus": _bus_details(db, dep) if booking.status in CONFIRMED else None,
-        "bus_location": bus_location(db, dep) if booking.status in CONFIRMED else None,
+        "bus_location": (bus_location(db, dep, on_way=booking.driver_on_way_at is not None)
+                         if booking.status in CONFIRMED else None),
+        **pickup_view(booking),
+        "can_change_pickup": can_change_pickup(dep, booking, now),
         "departed_at": _iso(dep.departed_at), "completed_at": _iso(dep.completed_at),
         "share_path": f"/bus/{booking.share_token}" if booking.share_token else None,
         "sos_available": sos_open(dep, booking),
@@ -384,6 +429,11 @@ class BookingIn(BaseModel):
     share_with_school: bool = False
     # Where to email the ticket; the account's email when left out.
     email: str | None = Field(default=None, max_length=254)
+    # Private trips only: "home" has the driver collect the group at this address in Ado-Ekiti.
+    pickup_mode: Literal["spot", "home"] = "spot"
+    pickup_address: str | None = Field(default=None, max_length=200)
+    pickup_latitude: float | None = Field(default=None, ge=-90, le=90)
+    pickup_longitude: float | None = Field(default=None, ge=-180, le=180)
 
     @field_validator("traveller_names")
     @classmethod
@@ -425,6 +475,9 @@ def book_seats(payload: BookingIn, current_user: User = Depends(get_current_user
             raise HTTPException(status_code=409, detail=f"This car takes {dep.seats_total} passengers at most.")
         total = _money(dep.private_price)
         deposit = private_deposit(dep)
+    elif payload.pickup_mode == "home":
+        raise HTTPException(status_code=409, detail="Home pickup is only for private cars. Shared trips leave "
+                                                    "from the pickup point.")
     else:
         if payload.seats > left:
             raise HTTPException(status_code=409, detail=(
@@ -432,6 +485,16 @@ def book_seats(payload: BookingIn, current_user: User = Depends(get_current_user
                 if left > 0 else "This departure is full. Choose another one."))
         total = _money(Decimal(dep.price_per_seat) * payload.seats)
         deposit = _money(deposit_per_seat(dep) * payload.seats)
+    pickup_fee = Decimal("0.00")
+    home = None
+    if payload.pickup_mode == "home":
+        if dep.home_pickup_fee is None:
+            raise HTTPException(status_code=409, detail="Home pickup isn't offered on this departure. "
+                                                        f"Meet the car at {dep.pickup_spot}.")
+        home = _clean_home_pickup(payload.pickup_address, payload.pickup_latitude, payload.pickup_longitude)
+        pickup_fee = _money(dep.home_pickup_fee)
+        total = _money(total + pickup_fee)
+        deposit = _money(deposit + pickup_fee * dep.deposit_percent / 100)
     booking = TravelBooking(
         departure_id=dep.id, user_id=current_user.id, ticket_code=_new_code(db), seats=payload.seats,
         trip_type=payload.trip_type,
@@ -441,6 +504,9 @@ def book_seats(payload: BookingIn, current_user: User = Depends(get_current_user
         matric_number=(payload.matric_number or "").strip().upper() or None,
         kin_phone=(payload.kin_phone or "").strip() or None, share_with_school=payload.share_with_school,
         ticket_email=ticket_email, created_at=now,
+        pickup_mode=payload.pickup_mode, pickup_fee=pickup_fee,
+        pickup_address=home[0] if home else None,
+        pickup_latitude=home[1] if home else None, pickup_longitude=home[2] if home else None,
     )
     if total == 0:
         booking.status = "paid"
@@ -453,6 +519,51 @@ def book_seats(payload: BookingIn, current_user: User = Depends(get_current_user
     queue_ticket_email(db, booking, "booked")
     db.commit()
     return {"booking": booking_view(db, booking, dep), "payment": _payment_options()}
+
+
+def _clean_home_pickup(address: str | None, lat: float | None, lng: float | None) -> tuple:
+    clean = clean_pickup_address(address)
+    if clean is None or len(clean) < 8:
+        raise HTTPException(status_code=422, detail="Give your pickup address and a landmark, so the driver "
+                                                    "can find you.")
+    if (lat is None) != (lng is None):
+        raise HTTPException(status_code=422, detail="Pin your location again.")
+    if lat is not None and _km_from_ado(lat, lng) > HOME_PICKUP_RADIUS_KM:
+        raise HTTPException(status_code=422, detail="Home pickup is only within Ado-Ekiti. Check the pin on "
+                                                    "your location, or meet the car at the pickup point.")
+    return clean, lat, lng
+
+
+class PickupChangeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    pickup_address: str = Field(max_length=200)
+    pickup_latitude: float | None = Field(default=None, ge=-90, le=90)
+    pickup_longitude: float | None = Field(default=None, ge=-180, le=180)
+
+
+@router.put("/travel/bookings/{booking_id}/pickup")
+def change_pickup(booking_id: int, payload: PickupChangeIn, current_user: User = Depends(get_current_user),
+                  db: Session = Depends(get_db)) -> dict:
+    booking = db.get(TravelBooking, booking_id)
+    if booking is None or booking.user_id != current_user.id:
+        raise HTTPException(status_code=404, detail="Booking not found.")
+    dep = db.get(TravelDeparture, booking.departure_id)
+    if booking.pickup_mode != "home":
+        raise HTTPException(status_code=409, detail="This ticket is for the pickup point, not home pickup.")
+    if not can_change_pickup(dep, booking):
+        raise HTTPException(status_code=409, detail="The pickup address can't change now. Call your driver "
+                                                    "or EkiMove support.")
+    address, lat, lng = _clean_home_pickup(payload.pickup_address, payload.pickup_latitude, payload.pickup_longitude)
+    booking.pickup_address, booking.pickup_latitude, booking.pickup_longitude = address, lat, lng
+    _audit(db, current_user.id, "travel.pickup_changed", "travel_booking", booking.id, "Home pickup address changed.")
+    if dep.driver_id is not None and booking.status in CONFIRMED:
+        driver = db.get(Driver, dep.driver_id)
+        if driver is not None:
+            _notify(db, driver.user_id, "Pickup address changed",
+                    f"{(booking.traveller_names or ['A passenger'])[0]} changed their home pickup to: {address}",
+                    url="/driver/travel")
+    db.commit()
+    return booking_view(db, booking, dep)
 
 
 @router.get("/travel/bookings")
@@ -602,6 +713,8 @@ class DepartureIn(BaseModel):
     price_per_seat: Decimal = Field(ge=0, le=1_000_000)
     # Cars only: the price for the whole car. Leave empty to sell seats only.
     private_price: Decimal | None = Field(default=None, ge=0, le=5_000_000)
+    # Private trips only: extra fee to collect the group at home in Ado-Ekiti. Leave empty for no home pickup.
+    home_pickup_fee: Decimal | None = Field(default=None, ge=0, le=100_000)
     allow_deposit: bool = True
     deposit_percent: int = Field(default=50, ge=10, le=100)
     balance_due_hours: int = Field(default=24, ge=0, le=168)
@@ -636,6 +749,9 @@ def _clean_departure(db: Session, payload: DepartureIn, dep: TravelDeparture | N
                                                         "Lower the number of seats.")
         if vehicle.vehicle_type == "bus" and data["private_price"] is not None:
             raise HTTPException(status_code=422, detail="Buses are booked by the seat. Remove the whole-car price.")
+    if data["home_pickup_fee"] is not None and data["private_price"] is None:
+        raise HTTPException(status_code=422, detail="Home pickup is for private trips. Set a whole-car price, "
+                                                    "or remove the home pickup fee.")
     if dep is not None:
         taken = seats_taken(db, dep.id)
         if data["seats_total"] < taken:
@@ -741,6 +857,11 @@ def admin_update_departure(departure_id: int, payload: DepartureIn, db: Session 
     if old_private != new_private and seats_taken(db, dep.id):
         raise HTTPException(status_code=409, detail="This car already has a booking. "
                                                     "The whole-car price can't change now.")
+    old_fee = None if dep.home_pickup_fee is None else _money(dep.home_pickup_fee)
+    new_fee = None if data["home_pickup_fee"] is None else _money(data["home_pickup_fee"])
+    if old_fee != new_fee and seats_taken(db, dep.id):
+        raise HTTPException(status_code=409, detail="This car already has a booking. "
+                                                    "The home pickup fee can't change now.")
     for key, value in data.items():
         setattr(dep, key, value)
     _audit(db, staff.id, "travel.departure_updated", "travel_departure", dep.id, "Departure details changed.")
@@ -766,12 +887,18 @@ def credit_driver(db: Session, dep: TravelDeparture) -> EarningEntry | None:
     bookings = db.scalars(select(TravelBooking).where(TravelBooking.departure_id == dep.id)).all()
     kept = sum((_money(b.amount_paid) - _money(b.refund_amount if b.refund_status else 0) for b in bookings),
                Decimal("0.00"))
-    gross, commission, net = split_fare(kept)
+    # Home pickup fees pay for the driver's fuel in town, so EkiMove takes no commission on them.
+    fees = sum((_money(b.pickup_fee) for b in bookings
+                if b.pickup_mode == "home" and not b.refund_status and _money(b.amount_paid) >= _money(b.amount_total)),
+               Decimal("0.00"))
+    fees = min(fees, kept)
+    gross, commission, net = split_fare(kept - fees)
+    gross, net = _money(gross + fees), _money(net + fees)
     if gross <= 0:
         return None
     entry = EarningEntry(driver_id=dep.driver_id, kind="travel", travel_departure_id=dep.id, gross=gross,
                          commission=commission, commission_percent=commission_rate(), amount=net,
-                         note=f"Student travel: {dep.origin} to {dep.destination}, "
+                         note=f"Holiday travel: {dep.origin} to {dep.destination}, "
                               f"{_aware(dep.departs_at).astimezone(LAGOS):%d %b %Y}")
     db.add(entry)
     return entry
@@ -840,7 +967,11 @@ def _manifest_row(db: Session, booking: TravelBooking, private: bool) -> dict:
         "booked_by": user.full_name if user else None,
         "fully_paid": booking.status == "paid", "balance": str(balance(booking)),
         "checked_in": booking.checked_in_at is not None,
+        **pickup_view(booking),
     }
+    if booking.pickup_mode == "home":
+        # The driver needs the number to find a home-pickup passenger.
+        row["phone"] = user.phone if user else None
     if private:
         row.update({"phone": user.phone if user else None, "matric_number": booking.matric_number,
                     "kin_phone": booking.kin_phone, "amount_paid": str(_money(booking.amount_paid)),
@@ -1071,6 +1202,27 @@ def _drivers_departure(db: Session, user: User, departure_id: int) -> TravelDepa
 def driver_check_in(departure_id: int, payload: CheckInIn, current_user: User = Depends(get_current_user),
                     db: Session = Depends(get_db)) -> dict:
     booking = _check_in(db, _drivers_departure(db, current_user, departure_id), payload.code, current_user.id)
+    db.commit()
+    return _manifest_row(db, booking, False)
+
+
+@router.post("/driver/travel/bookings/{booking_id}/on-my-way")
+def driver_on_my_way(booking_id: int, current_user: User = Depends(get_current_user),
+                     db: Session = Depends(get_db)) -> dict:
+    booking = db.get(TravelBooking, booking_id)
+    if booking is None:
+        raise HTTPException(status_code=404, detail="Booking not found.")
+    dep = _drivers_departure(db, current_user, booking.departure_id)
+    if booking.pickup_mode != "home" or booking.status not in CONFIRMED:
+        raise HTTPException(status_code=409, detail="This passenger meets you at the pickup point.")
+    if dep.status not in ("open", "closed"):
+        raise HTTPException(status_code=409, detail="This trip has already left.")
+    if booking.driver_on_way_at is None:
+        booking.driver_on_way_at = _now()
+        _audit(db, current_user.id, "travel.driver_on_way", "travel_booking", booking.id, "Driver on the way to pickup.")
+        _notify(db, booking.user_id, "Your driver is on the way",
+                f"Your EkiMove driver is coming to {booking.pickup_address}. Follow the car on your ticket, and "
+                "have your trip code ready.")
     db.commit()
     return _manifest_row(db, booking, False)
 
