@@ -979,6 +979,7 @@ class TravelDeparture(Base):
                         name="ck_travel_departures_status"),
         CheckConstraint("seats_total >= 1", name="ck_travel_departures_seats"),
         CheckConstraint("price_per_seat >= 0", name="ck_travel_departures_price"),
+        CheckConstraint("private_price IS NULL OR private_price >= 0", name="ck_travel_departures_private_price"),
         CheckConstraint("deposit_percent BETWEEN 10 AND 100", name="ck_travel_departures_deposit"),
     )
 
@@ -990,6 +991,8 @@ class TravelDeparture(Base):
     departs_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     seats_total: Mapped[int] = mapped_column(Integer)
     price_per_seat: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    # Cars only: the price to book the whole car (a private trip). None = shared seats only.
+    private_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     allow_deposit: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     deposit_percent: Mapped[int] = mapped_column(Integer, default=50, nullable=False)
     balance_due_hours: Mapped[int] = mapped_column(Integer, default=24, nullable=False)
@@ -1014,6 +1017,7 @@ class TravelBooking(Base):
         CheckConstraint("status IN ('awaiting_payment', 'reserved', 'paid', 'cancelled', 'expired')",
                         name="ck_travel_bookings_status"),
         CheckConstraint("payment_option IN ('full', 'deposit')", name="ck_travel_bookings_option"),
+        CheckConstraint("trip_type IN ('shared', 'private')", name="ck_travel_bookings_trip_type"),
         CheckConstraint("seats BETWEEN 1 AND 10", name="ck_travel_bookings_seats"),
         CheckConstraint("amount_paid >= 0", name="ck_travel_bookings_paid"),
     )
@@ -1023,6 +1027,8 @@ class TravelBooking(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), index=True)
     ticket_code: Mapped[str] = mapped_column(String(16), unique=True, index=True)
     seats: Mapped[int] = mapped_column(Integer)
+    # "shared" (pay per seat) or "private" (the whole car, nobody else on board).
+    trip_type: Mapped[str] = mapped_column(String(8), default="shared", server_default="shared", nullable=False)
     traveller_names: Mapped[list] = mapped_column(JSON, default=list)
     payment_option: Mapped[str] = mapped_column(String(8), default="full", nullable=False)
     amount_total: Mapped[Decimal] = mapped_column(Numeric(12, 2))

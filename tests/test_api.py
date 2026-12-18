@@ -9321,6 +9321,80 @@ def test_a_car_can_run_a_travel_departure_with_its_own_seat_limit(client):
     assert "This departure is full" in _book(client, other, dep["id"]).json()["detail"]
 
 
+def _travel_vehicle(client, kind, plate, seats):
+    with session_for(client) as db:
+        vehicle = Vehicle(driver_id=_driver_id(client), vehicle_type=kind, plate_number=plate, capacity=seats,
+                          make_model="Toyota Camry" if kind == "car" else "Toyota Hiace", color="Black",
+                          is_approved=True)
+        db.add(vehicle)
+        db.commit()
+        return vehicle.id
+
+
+def test_a_car_can_be_booked_shared_by_the_seat_or_private_for_the_whole_car(client, sent_emails):
+    admin = login(client, *ADMIN_LOGIN)
+    car_id = _travel_vehicle(client, "car", "EKT-PRV-01", 4)
+    dep = _travel_departure(client, admin, origin="Ado-Ekiti", destination="Ibadan", seats_total=4,
+                            price_per_seat="9000", private_price="32000", deposit_percent=30,
+                            driver_id=_driver_id(client), vehicle_id=car_id)
+    listed = next(d for d in client.get("/api/v1/travel/departures").json()["departures"] if d["id"] == dep["id"])
+    assert listed["private_available"] is True and listed["private_price"] == "32000.00"
+    assert listed["private_deposit"] == "9600.00"
+
+    # A couple books the whole car: one price, and nobody else can be put in with them.
+    student = login(client, *PASSENGER_LOGIN)
+    booked = _book(client, student, dep["id"], seats=2, option="deposit", trip_type="private",
+                   names=["Ada Obi", "Tolu Obi"], email="ada@example.com")
+    assert booked.status_code == 201, booked.text
+    ticket = booked.json()["booking"]
+    assert ticket["trip_type"] == "private" and ticket["amount_total"] == "32000.00"
+    assert ticket["due_now"] == "9600.00"
+    assert ticket["departure"]["seats_left"] == 0 and ticket["departure"]["private_available"] is False
+    other = login(client, "08000000002", "Second-Test-Password-2!")
+    assert "This departure is full" in _book(client, other, dep["id"]).json()["detail"]
+    assert "Private car (whole car booked for 2)" in sent_emails[-1]["text"]
+
+    # The whole-car price can't change once the car is booked.
+    body = {k: dep[k] for k in ("origin", "pickup_spot", "destination", "departs_at", "seats_total",
+                                "price_per_seat", "deposit_percent", "balance_due_hours", "refund_cutoff_hours",
+                                "driver_id", "vehicle_id")}
+    changed = client.put(f"/api/v1/admin/travel/departures/{dep['id']}", headers=admin,
+                         json={**body, "private_price": "40000"})
+    assert changed.status_code == 409 and "whole-car price" in changed.json()["detail"]
+
+    # Cancelling frees the car again.
+    assert client.post(f"/api/v1/travel/bookings/{ticket['id']}/cancel", headers=student).status_code == 200
+    again = next(d for d in client.get("/api/v1/travel/departures").json()["departures"] if d["id"] == dep["id"])
+    assert again["seats_left"] == 4 and again["private_available"] is True
+
+
+def test_a_private_trip_needs_an_empty_car_and_buses_are_seats_only(client):
+    admin = login(client, *ADMIN_LOGIN)
+    car_id = _travel_vehicle(client, "car", "EKT-PRV-02", 4)
+    dep = _travel_departure(client, admin, origin="Ado-Ekiti", destination="Akure", seats_total=4,
+                            price_per_seat="6000", private_price="22000", driver_id=_driver_id(client),
+                            vehicle_id=car_id)
+    student = login(client, *PASSENGER_LOGIN)
+    assert _book(client, student, dep["id"], seats=1).status_code == 201
+    listed = next(d for d in client.get("/api/v1/travel/departures").json()["departures"] if d["id"] == dep["id"])
+    assert listed["private_available"] is False and listed["seats_left"] == 3
+    other = login(client, "08000000002", "Second-Test-Password-2!")
+    refused = _book(client, other, dep["id"], seats=1, trip_type="private")
+    assert refused.status_code == 409 and "already booked a seat in this car" in refused.json()["detail"]
+
+    # Without a whole-car price, a car is sold by the seat only.
+    seats_only = _travel_departure(client, admin, origin="Ado-Ekiti", destination="Lagos", seats_total=4,
+                                   driver_id=_driver_id(client), vehicle_id=car_id)
+    assert _book(client, other, seats_only["id"], trip_type="private").status_code == 409
+
+    bus_id = _travel_vehicle(client, "bus", "EKT-BUS-09", 18)
+    bus = client.post("/api/v1/admin/travel/departures", headers=admin, json={
+        "origin": "Ado-Ekiti", "pickup_spot": "Fajuyi Park", "destination": "Lagos", "seats_total": 18,
+        "price_per_seat": "15000", "private_price": "250000", "departs_at": "2099-12-20T07:00",
+        "driver_id": _driver_id(client), "vehicle_id": bus_id})
+    assert bus.status_code == 422 and "Buses are booked by the seat" in bus.json()["detail"]
+
+
 def test_each_booking_emails_a_ticket_and_payment_sends_a_confirmation(client, paystack, sent_emails):
     admin = login(client, *ADMIN_LOGIN)
     student = login(client, *PASSENGER_LOGIN)

@@ -84,7 +84,7 @@ function BusTrip({ trip, onChanged }) {
         {trip.passengers.map((p) => (
           <li key={p.booking_id} className={p.checked_in ? 'is-done' : ''}>
             <span>
-              {p.checked_in && <CheckCircle2 size={16} aria-label="Boarded" />} {p.traveller_names.join(', ')}
+              {p.checked_in && <CheckCircle2 size={16} aria-label="Boarded" />} {p.traveller_names.join(', ')}{p.trip_type === 'private' ? ' (private car)' : ''}
             </span>
             <span className="muted small">
               {p.fully_paid ? (p.checked_in ? 'Boarded' : 'Paid') : 'Balance not paid'}

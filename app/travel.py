@@ -115,6 +115,12 @@ def deposit_per_seat(dep: TravelDeparture) -> Decimal:
     return _money(Decimal(dep.price_per_seat) * dep.deposit_percent / 100)
 
 
+def private_deposit(dep: TravelDeparture) -> Decimal | None:
+    if dep.private_price is None:
+        return None
+    return _money(Decimal(dep.private_price) * dep.deposit_percent / 100)
+
+
 def balance(booking: TravelBooking) -> Decimal:
     return max(_money(booking.amount_total) - _money(booking.amount_paid), Decimal("0.00"))
 
@@ -144,8 +150,24 @@ def expire_holds(db: Session) -> None:
 
 
 def seats_taken(db: Session, departure_id: int) -> int:
+    """Seats no one else can book. A private trip takes the whole vehicle."""
+    if db.scalar(select(TravelBooking.id).where(
+            TravelBooking.departure_id == departure_id, TravelBooking.status.in_(ACTIVE),
+            TravelBooking.trip_type == "private").limit(1)) is not None:
+        dep = db.get(TravelDeparture, departure_id)
+        return dep.seats_total if dep else 0
     return int(db.scalar(select(func.coalesce(func.sum(TravelBooking.seats), 0)).where(
         TravelBooking.departure_id == departure_id, TravelBooking.status.in_(ACTIVE))) or 0)
+
+
+def seats_needed(dep: TravelDeparture, booking: TravelBooking) -> int:
+    """Free seats a booking needs: all of them for a private trip."""
+    return dep.seats_total if booking.trip_type == "private" else booking.seats
+
+
+def is_car(db: Session, dep: TravelDeparture) -> bool:
+    vehicle = db.get(Vehicle, dep.vehicle_id) if dep.vehicle_id else None
+    return vehicle is None or vehicle.vehicle_type != "bus"
 
 
 def _new_code(db: Session) -> str:
@@ -259,7 +281,10 @@ def company_view() -> dict:
 
 def departure_view(db: Session, dep: TravelDeparture, now: datetime | None = None) -> dict:
     now = now or _now()
-    left = max(dep.seats_total - seats_taken(db, dep.id), 0)
+    taken = seats_taken(db, dep.id)
+    left = max(dep.seats_total - taken, 0)
+    bookable = dep.status == "open" and now < booking_closes(dep) and left > 0
+    private_ok = dep.private_price is not None and is_car(db, dep)
     return {
         "id": dep.id, "origin": dep.origin, "pickup_spot": dep.pickup_spot,
         "destination": dep.destination, "drop_off": dep.drop_off,
@@ -269,7 +294,11 @@ def departure_view(db: Session, dep: TravelDeparture, now: datetime | None = Non
         "deposit_per_seat": str(deposit_per_seat(dep)),
         "balance_due_at": _iso(balance_deadline(dep)), "refund_cutoff_at": _iso(refund_cutoff(dep)),
         "booking_closes_at": _iso(booking_closes(dep)),
-        "bookable": dep.status == "open" and now < booking_closes(dep) and left > 0,
+        "bookable": bookable,
+        "private_price": str(_money(dep.private_price)) if private_ok else None,
+        "private_deposit": str(private_deposit(dep)) if private_ok else None,
+        # The whole car can only be booked while nobody has a seat in it yet.
+        "private_available": bool(private_ok and bookable and taken == 0),
         "operator_name": dep.operator_name, "notes": dep.notes, "status": dep.status,
         "driver": _driver_preview(db, dep),
     }
@@ -284,6 +313,7 @@ def booking_view(db: Session, booking: TravelBooking, dep: TravelDeparture | Non
     return {
         "id": booking.id, "ticket_code": booking.ticket_code, "status": booking.status,
         "seats": booking.seats, "traveller_names": booking.traveller_names or [],
+        "trip_type": booking.trip_type,
         "payment_option": booking.payment_option,
         "amount_total": str(_money(booking.amount_total)), "deposit_amount": str(_money(booking.deposit_amount)),
         "amount_paid": str(_money(booking.amount_paid)), "balance": str(balance(booking)),
@@ -345,6 +375,8 @@ class BookingIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
     departure_id: int
     seats: int = Field(ge=1, le=MAX_SEATS_PER_BOOKING)
+    # "shared": pay per seat. "private": book the whole car (cars with a whole-car price only).
+    trip_type: Literal["shared", "private"] = "shared"
     traveller_names: list[str] = Field(min_length=1, max_length=MAX_SEATS_PER_BOOKING)
     payment_option: Literal["full", "deposit"] = "full"
     matric_number: str | None = Field(default=None, max_length=40)
@@ -380,15 +412,31 @@ def book_seats(payload: BookingIn, current_user: User = Depends(get_current_user
     if payload.payment_option == "deposit" and not deposit_available(dep, now):
         raise HTTPException(status_code=409, detail="A deposit isn't possible for this departure any more. "
                                                     "Please pay in full.")
-    left = dep.seats_total - seats_taken(db, dep.id)
-    if payload.seats > left:
-        raise HTTPException(status_code=409, detail=(f"Only {left} seat{'s' if left != 1 else ''} left on this departure."
-                                                     if left > 0 else "This departure is full. Choose another one."))
-    total = _money(Decimal(dep.price_per_seat) * payload.seats)
+    taken = seats_taken(db, dep.id)
+    left = dep.seats_total - taken
+    if payload.trip_type == "private":
+        if dep.private_price is None or not is_car(db, dep):
+            raise HTTPException(status_code=409, detail="This trip can only be booked by the seat.")
+        if taken > 0:
+            raise HTTPException(status_code=409, detail="Someone has already booked a seat in this car, so it "
+                                                        "can't be booked as a private trip. Book a shared seat "
+                                                        "or choose another departure.")
+        if payload.seats > dep.seats_total:
+            raise HTTPException(status_code=409, detail=f"This car takes {dep.seats_total} passengers at most.")
+        total = _money(dep.private_price)
+        deposit = private_deposit(dep)
+    else:
+        if payload.seats > left:
+            raise HTTPException(status_code=409, detail=(
+                f"Only {left} seat{'s' if left != 1 else ''} left on this departure."
+                if left > 0 else "This departure is full. Choose another one."))
+        total = _money(Decimal(dep.price_per_seat) * payload.seats)
+        deposit = _money(deposit_per_seat(dep) * payload.seats)
     booking = TravelBooking(
         departure_id=dep.id, user_id=current_user.id, ticket_code=_new_code(db), seats=payload.seats,
+        trip_type=payload.trip_type,
         traveller_names=payload.traveller_names, payment_option=payload.payment_option,
-        amount_total=total, deposit_amount=_money(deposit_per_seat(dep) * payload.seats),
+        amount_total=total, deposit_amount=deposit,
         amount_paid=Decimal("0.00"), status="awaiting_payment",
         matric_number=(payload.matric_number or "").strip().upper() or None,
         kin_phone=(payload.kin_phone or "").strip() or None, share_with_school=payload.share_with_school,
@@ -399,7 +447,9 @@ def book_seats(payload: BookingIn, current_user: User = Depends(get_current_user
     db.add(booking)
     db.flush()
     _audit(db, current_user.id, "travel.booked", "travel_booking", booking.id,
-           f"{payload.seats} seat(s) to {dep.destination} ({booking.ticket_code}).")
+           (f"Private car for {payload.seats} to {dep.destination} ({booking.ticket_code})."
+            if payload.trip_type == "private" else
+            f"{payload.seats} seat(s) to {dep.destination} ({booking.ticket_code})."))
     queue_ticket_email(db, booking, "booked")
     db.commit()
     return {"booking": booking_view(db, booking, dep), "payment": _payment_options()}
@@ -550,6 +600,8 @@ class DepartureIn(BaseModel):
     departs_at: datetime
     seats_total: int = Field(ge=1, le=80)
     price_per_seat: Decimal = Field(ge=0, le=1_000_000)
+    # Cars only: the price for the whole car. Leave empty to sell seats only.
+    private_price: Decimal | None = Field(default=None, ge=0, le=5_000_000)
     allow_deposit: bool = True
     deposit_percent: int = Field(default=50, ge=10, le=100)
     balance_due_hours: int = Field(default=24, ge=0, le=168)
@@ -582,6 +634,8 @@ def _clean_departure(db: Session, payload: DepartureIn, dep: TravelDeparture | N
         if data["seats_total"] > vehicle.capacity:
             raise HTTPException(status_code=422, detail=f"This vehicle has {vehicle.capacity} seats. "
                                                         "Lower the number of seats.")
+        if vehicle.vehicle_type == "bus" and data["private_price"] is not None:
+            raise HTTPException(status_code=422, detail="Buses are booked by the seat. Remove the whole-car price.")
     if dep is not None:
         taken = seats_taken(db, dep.id)
         if data["seats_total"] < taken:
@@ -682,6 +736,11 @@ def admin_update_departure(departure_id: int, payload: DepartureIn, db: Session 
     if dep.price_per_seat != data["price_per_seat"] and seats_taken(db, dep.id):
         raise HTTPException(status_code=409, detail="Seats are already booked at the current price. "
                                                     "Create a new departure for a different price.")
+    old_private = None if dep.private_price is None else _money(dep.private_price)
+    new_private = None if data["private_price"] is None else _money(data["private_price"])
+    if old_private != new_private and seats_taken(db, dep.id):
+        raise HTTPException(status_code=409, detail="This car already has a booking. "
+                                                    "The whole-car price can't change now.")
     for key, value in data.items():
         setattr(dep, key, value)
     _audit(db, staff.id, "travel.departure_updated", "travel_departure", dep.id, "Departure details changed.")
@@ -777,6 +836,7 @@ def _manifest_row(db: Session, booking: TravelBooking, private: bool) -> dict:
     row = {
         "booking_id": booking.id, "ticket_code": booking.ticket_code, "status": booking.status,
         "seats": booking.seats, "traveller_names": booking.traveller_names or [],
+        "trip_type": booking.trip_type,
         "booked_by": user.full_name if user else None,
         "fully_paid": booking.status == "paid", "balance": str(balance(booking)),
         "checked_in": booking.checked_in_at is not None,
@@ -822,7 +882,7 @@ def admin_record_payment(booking_id: int, payload: PaymentIn, db: Session = Depe
         raise HTTPException(status_code=409, detail="This booking isn't waiting for payment.")
     if booking.status == "expired":
         dep = db.get(TravelDeparture, booking.departure_id)
-        if dep.seats_total - seats_taken(db, dep.id) < booking.seats:
+        if dep.seats_total - seats_taken(db, dep.id) < seats_needed(dep, booking):
             raise HTTPException(status_code=409, detail="This hold expired and there are no free seats now.")
         booking.status = "awaiting_payment"
     amount = _money(payload.amount)

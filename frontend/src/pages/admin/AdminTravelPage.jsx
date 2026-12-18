@@ -16,7 +16,7 @@ const SCHOOLS = ['Ado-Ekiti', 'EKSU', 'FUOYE', 'FUTIA']
 const CITIES = ['Lagos', 'Ibadan', 'Akure', 'Abeokuta', 'Abuja']
 const EMPTY = {
   origin: 'Ado-Ekiti', pickup_spot: '', destination: '', drop_off: '', departs_at: '', seats_total: 4,
-  price_per_seat: '', allow_deposit: true, deposit_percent: 30, balance_due_hours: 0, refund_cutoff_hours: 24,
+  price_per_seat: '', private_price: '', allow_deposit: true, deposit_percent: 30, balance_due_hours: 0, refund_cutoff_hours: 24,
   operator_name: '', driver_id: '', vehicle_id: '', notes: '',
 }
 
@@ -36,6 +36,7 @@ function DepartureForm({ initial, drivers, onSaved, onCancel }) {
     ...EMPTY, ...initial, departs_at: localInput(initial.departs_at), drop_off: initial.drop_off || '',
     operator_name: initial.operator_name || '', notes: initial.notes || '', driver_id: initial.driver_id || '',
     vehicle_id: initial.vehicle_id || '', price_per_seat: Number(initial.price_per_seat),
+    private_price: initial.private_price == null ? '' : Number(initial.private_price),
   } : EMPTY))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -47,8 +48,15 @@ function DepartureForm({ initial, drivers, onSaved, onCancel }) {
   // Choosing a vehicle sells all its passenger seats by default (a car's 4, a bus's 18).
   const chooseVehicle = (event) => {
     const vehicle = (driver?.buses || []).find((v) => String(v.vehicle_id) === event.target.value)
-    setForm((f) => ({ ...f, vehicle_id: event.target.value, ...(vehicle ? { seats_total: vehicle.seats } : {}) }))
+    setForm((f) => ({
+      ...f, vehicle_id: event.target.value,
+      ...(vehicle ? { seats_total: vehicle.seats } : {}),
+      ...(vehicle?.kind === 'bus' ? { private_price: '' } : {}),
+    }))
   }
+  const chosen = (driver?.buses || []).find((v) => String(v.vehicle_id) === String(form.vehicle_id))
+  const isBus = chosen?.kind === 'bus'
+  const fullCar = Number(form.price_per_seat) * Number(form.seats_total)
 
   async function submit(event) {
     event.preventDefault()
@@ -56,6 +64,7 @@ function DepartureForm({ initial, drivers, onSaved, onCancel }) {
     setError('')
     const body = {
       ...form, seats_total: Number(form.seats_total), price_per_seat: String(form.price_per_seat),
+      private_price: isBus || form.private_price === '' ? null : String(form.private_price),
       deposit_percent: Number(form.deposit_percent), balance_due_hours: Number(form.balance_due_hours),
       refund_cutoff_hours: Number(form.refund_cutoff_hours), drop_off: form.drop_off || null,
       operator_name: form.operator_name || null, notes: form.notes || null,
@@ -109,6 +118,16 @@ function DepartureForm({ initial, drivers, onSaved, onCancel }) {
           </select></label>
         <label className="field"><span className="field-label">Seats for sale</span>
           <input className="input" type="number" min="1" max="80" required value={form.seats_total} onChange={set('seats_total')} /></label>
+        {!isBus && (
+          <label className="field"><span className="field-label">Whole-car price for a private trip (₦, optional)</span>
+            <input className="input" type="number" min="0" step="50" value={form.private_price} onChange={set('private_price')}
+              placeholder={fullCar > 0 ? String(fullCar) : 'Leave empty for seats only'} />
+            <span className="field-hint">
+              Lets one person book the whole car while no seats are sold.
+              {fullCar > 0 ? ` All ${form.seats_total} seats come to ${naira(fullCar)}; a fair private price is about that.` : ''}
+              {' '}Leave empty to sell seats only.
+            </span></label>
+        )}
         <label className="field"><span className="field-label">Operator or company (optional)</span>
           <input className="input" maxLength={160} value={form.operator_name} onChange={set('operator_name')} /></label>
       </div>
@@ -170,6 +189,7 @@ function DepartureCard({ dep, onOpen, onEdit, onChanged }) {
           <p className="muted small">
             {dep.driver_name ? `${dep.driver_name}${dep.plate_number ? ` · ${dep.plate_number}` : ''}` : 'No driver yet'}
             {dep.operator_name ? ` · ${dep.operator_name}` : ''} · {naira(dep.price_per_seat)} a seat
+            {dep.private_price ? ` · ${naira(dep.private_price)} whole car` : ''}
           </p>
         </div>
       </div>
@@ -232,7 +252,7 @@ function BookingRow({ row, onChanged }) {
           <StatusBadge kind="ticket" status={row.status} />
         </div>
       </div>
-      <p><strong>{row.traveller_names.join(', ')}</strong> · {row.seats} seat{row.seats > 1 ? 's' : ''}</p>
+      <p><strong>{row.traveller_names.join(', ')}</strong> · {row.trip_type === 'private' ? `Private car (${row.seats} ${row.seats > 1 ? 'people' : 'person'})` : `${row.seats} seat${row.seats > 1 ? 's' : ''}`}</p>
       <p className="muted small">
         Booked by {row.booked_by} · {row.phone || 'no phone'}{row.matric_number ? ` · ${row.matric_number}` : ''}
         {row.kin_phone ? ` · Guardian ${row.kin_phone}` : ''}{row.share_with_school ? ' · Agreed to share with school' : ''}

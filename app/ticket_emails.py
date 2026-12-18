@@ -85,7 +85,8 @@ def _lines_and_rows(db: Session, booking: TravelBooking, dep: TravelDeparture, k
         ("To", dep.destination + (f" (drop-off: {dep.drop_off})" if dep.drop_off else "")),
         ("Departure", _when(dep.departs_at)),
         ("Travellers", ", ".join(booking.traveller_names or [])),
-        ("Seats", str(booking.seats)),
+        (("Trip", f"Private car (whole car booked for {booking.seats})")
+         if booking.trip_type == "private" else ("Seats", str(booking.seats))),
         ("Total", _naira(booking.amount_total)),
         ("Paid so far", _naira(booking.amount_paid)),
     ]

@@ -49,6 +49,7 @@ function MoneyPromise({ company, departure }) {
 
 function BookingForm({ departure, user, company, onBooked, onClose }) {
   const [seats, setSeats] = useState(1)
+  const [trip, setTrip] = useState('shared')
   const [email, setEmail] = useState(user?.email || '')
   const [names, setNames] = useState([user?.full_name || ''])
   const [option, setOption] = useState(departure.deposit_available ? 'deposit' : 'full')
@@ -58,12 +59,19 @@ function BookingForm({ departure, user, company, onBooked, onClose }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  const total = Number(departure.price_per_seat) * seats
-  const deposit = Number(departure.deposit_per_seat) * seats
-  const maxSeats = Math.min(MAX_SEATS, departure.seats_left)
+  const isPrivate = trip === 'private'
+  const total = isPrivate ? Number(departure.private_price) : Number(departure.price_per_seat) * seats
+  const deposit = isPrivate ? Number(departure.private_deposit) : Number(departure.deposit_per_seat) * seats
+  const maxSeats = Math.min(MAX_SEATS, isPrivate ? departure.seats_total : departure.seats_left)
 
-  function changeSeats(value) {
-    const next = Math.max(1, Math.min(maxSeats, Number(value) || 1))
+  function changeTrip(next) {
+    setTrip(next)
+    const limit = Math.min(MAX_SEATS, next === 'private' ? departure.seats_total : departure.seats_left)
+    if (seats > limit) changeSeats(limit, limit)
+  }
+
+  function changeSeats(value, limit = maxSeats) {
+    const next = Math.max(1, Math.min(limit, Number(value) || 1))
     setSeats(next)
     setNames((current) => Array.from({ length: next }, (_, i) => current[i] || ''))
   }
@@ -74,7 +82,7 @@ function BookingForm({ departure, user, company, onBooked, onClose }) {
     setError('')
     try {
       const data = await bookSeats({
-        departure_id: departure.id, seats, traveller_names: names.map((n) => n.trim()),
+        departure_id: departure.id, seats, trip_type: trip, traveller_names: names.map((n) => n.trim()),
         payment_option: option, matric_number: matric.trim() || null, kin_phone: kin.trim() || null,
         share_with_school: share && Boolean(matric.trim()), email: email.trim(),
       })
@@ -89,11 +97,33 @@ function BookingForm({ departure, user, company, onBooked, onClose }) {
   return (
     <form className="stack travel-book" onSubmit={submit} aria-label={`Book seats to ${departure.destination}`}>
       <Alert tone="error">{error}</Alert>
+      {departure.private_available && (
+        <fieldset className="choice-list">
+          <legend className="choice-legend">How do you want to travel?</legend>
+          <label className="choice">
+            <input type="radio" name={`trip-${departure.id}`} checked={!isPrivate} onChange={() => changeTrip('shared')} />
+            <span className="choice-body">
+              <span className="choice-title">Shared car: {naira(departure.price_per_seat)} per seat</span>
+              <span className="choice-sub">Pay only for your seats. Other booked passengers, each with a ticket, ride with you.</span>
+            </span>
+          </label>
+          <label className="choice">
+            <input type="radio" name={`trip-${departure.id}`} checked={isPrivate} onChange={() => changeTrip('private')} />
+            <span className="choice-body">
+              <span className="choice-title">Private car: {naira(departure.private_price)} for the whole car</span>
+              <span className="choice-sub">
+                Just you{departure.seats_total > 1 ? ` and your group, up to ${Math.min(MAX_SEATS, departure.seats_total)} people` : ''}.
+                No one else is booked into the car.
+              </span>
+            </span>
+          </label>
+        </fieldset>
+      )}
       <label className="field">
-        <span className="field-label">Seats</span>
+        <span className="field-label">{isPrivate ? 'How many people are travelling?' : 'Seats'}</span>
         <select className="select" value={seats} onChange={(event) => changeSeats(event.target.value)}>
           {Array.from({ length: maxSeats }, (_, i) => i + 1).map((n) => (
-            <option key={n} value={n}>{n} seat{n > 1 ? 's' : ''}</option>
+            <option key={n} value={n}>{isPrivate ? `${n} ${n > 1 ? 'people' : 'person'}` : `${n} seat${n > 1 ? 's' : ''}`}</option>
           ))}
         </select>
       </label>
@@ -156,12 +186,12 @@ function BookingForm({ departure, user, company, onBooked, onClose }) {
       )}
       <MoneyPromise company={company} departure={departure} />
       <p className="muted small">
-        We hold your seat for 1 hour while you pay. After {travelTime(departure.refund_cutoff_at)}, payments
+        We hold {isPrivate ? 'the car' : `your seat${seats > 1 ? 's' : ''}`} for 1 hour while you pay. After {travelTime(departure.refund_cutoff_at)}, payments
         can’t be refunded if you cancel.
       </p>
       <div className="row">
         <button type="submit" className="btn btn-primary" disabled={busy}>
-          {busy ? 'Booking…' : `Book ${seats} seat${seats > 1 ? 's' : ''}`}
+          {busy ? 'Booking…' : isPrivate ? 'Book the whole car' : `Book ${seats} seat${seats > 1 ? 's' : ''}`}
         </button>
         <button type="button" className="btn btn-ghost" onClick={onClose}>Close</button>
       </div>
@@ -198,6 +228,9 @@ function DepartureCard({ departure, user, company, open, onOpen, onBooked }) {
         <div className="travel-price">
           <span className="money">{naira(departure.price_per_seat)}</span>
           <span className="muted small">per seat</span>
+          {departure.private_available && (
+            <span className="muted small">or {naira(departure.private_price)} whole car</span>
+          )}
         </div>
       </div>
       <dl className="travel-facts">
@@ -213,7 +246,7 @@ function DepartureCard({ departure, user, company, open, onOpen, onBooked }) {
         <div>
           <button type="button" className="btn btn-primary" onClick={() => onOpen(departure.id)}
             disabled={!departure.bookable}>
-            {departure.bookable ? 'Book a seat' : 'Full'}
+            {!departure.bookable ? 'Full' : departure.private_available ? 'Book a seat or the car' : 'Book a seat'}
           </button>
         </div>
       )}
@@ -458,6 +491,9 @@ function TicketCard({ ticket, payment, onChanged }) {
       <dl className="travel-facts">
         <div><dt><MapPin size={15} aria-hidden="true" /> Pickup</dt><dd>{dep.pickup_spot}</dd></div>
         <div><dt><Users size={15} aria-hidden="true" /> {ticket.seats > 1 ? 'Travellers' : 'Traveller'}</dt><dd>{ticket.traveller_names.join(', ')}</dd></div>
+        {ticket.trip_type === 'private' && (
+          <div><dt><Car size={15} aria-hidden="true" /> Trip</dt><dd>Private car, just your group</dd></div>
+        )}
         <div><dt>Paid</dt><dd>{naira(ticket.amount_paid)} of {naira(ticket.amount_total)}</dd></div>
         {ticket.status === 'reserved' && (
           <div><dt>Balance</dt><dd>{naira(ticket.balance)} by {travelTime(dep.balance_due_at)}</dd></div>
