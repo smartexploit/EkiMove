@@ -8393,9 +8393,8 @@ def test_travel_desk_lists_approved_bus_drivers(client):
         db.add(Vehicle(driver_id=driver_id, vehicle_type="bus", plate_number="EKT-BUS-01", capacity=18, is_approved=True))
         db.commit()
     drivers = client.get("/api/v1/admin/travel/drivers", headers=admin).json()
-    assert drivers[0]["buses"] == [{"vehicle_id": drivers[0]["buses"][0]["vehicle_id"], "plate_number": "EKT-BUS-01",
-                                    "seats": 18}]
-    bus = drivers[0]["buses"][0]
+    bus = next(v for v in drivers[0]["buses"] if v["plate_number"] == "EKT-BUS-01")
+    assert bus["seats"] == 18 and bus["kind"] == "bus"
     too_many = client.post("/api/v1/admin/travel/departures", headers=admin, json={
         "origin": "EKSU", "pickup_spot": "Main gate", "destination": "Akure", "seats_total": 20,
         "price_per_seat": "8000", "departs_at": "2099-12-13T07:00", "driver_id": drivers[0]["driver_id"],
@@ -9271,3 +9270,117 @@ def test_launch_checklist_shows_the_nightly_backup(client):
         db.get(AppSetting, "last_database_backup").value = "not json"
         db.commit()
     assert item()["status"] == "warn"
+
+
+
+# ---------- Christmas travel: cars, emailed tickets, trust details ----------
+
+@pytest.fixture
+def sent_emails(monkeypatch):
+    import app.messaging as messaging
+    import app.ticket_emails as ticket_emails
+    outbox = []
+    monkeypatch.setattr(ticket_emails, "SEND_IN_BACKGROUND", False)
+    monkeypatch.setattr(messaging, "email_configured", lambda: True)
+    monkeypatch.setattr(messaging, "send_email", lambda to, subject, text, html=None: outbox.append(
+        {"to": to, "subject": subject, "text": text, "html": html}))
+    return outbox
+
+
+def test_a_car_can_run_a_travel_departure_with_its_own_seat_limit(client):
+    admin = login(client, *ADMIN_LOGIN)
+    with session_for(client) as db:
+        driver_id = _driver_id(client)
+        car = Vehicle(driver_id=driver_id, vehicle_type="car", plate_number="EKT-CAR-04", capacity=4,
+                      make_model="Toyota Corolla", color="Silver", is_approved=True)
+        db.add(car)
+        db.commit()
+        car_id = car.id
+    listed = client.get("/api/v1/admin/travel/drivers", headers=admin).json()
+    offered = next(v for d in listed for v in d["buses"] if v["vehicle_id"] == car_id)
+    assert offered["kind"] == "car" and offered["seats"] == 4 and offered["name"] == "Silver Toyota Corolla"
+    too_many = client.post("/api/v1/admin/travel/departures", headers=admin, json={
+        "origin": "Ado-Ekiti", "pickup_spot": "Fajuyi Park", "destination": "Akure", "seats_total": 5,
+        "price_per_seat": "6000", "departs_at": "2099-12-20T07:00", "driver_id": driver_id, "vehicle_id": car_id})
+    assert too_many.status_code == 422 and "This vehicle has 4 seats" in too_many.json()["detail"]
+    dep = _travel_departure(client, admin, origin="Ado-Ekiti", destination="Akure", seats_total=4,
+                            driver_id=driver_id, vehicle_id=car_id)
+
+    # Before paying, travellers see who is driving, but not the plate number or phone.
+    listing = client.get("/api/v1/travel/departures").json()
+    preview = next(d for d in listing["departures"] if d["id"] == dep["id"])["driver"]
+    assert preview["vehicle_kind"] == "car" and preview["vehicle_seats"] == 4
+    assert preview["vehicle_name"] == "Silver Toyota Corolla" and preview["first_name"] and preview["verified"]
+    assert "EKT-CAR-04" not in str(preview)
+    assert listing["company"]["name"] == "EKIMOVE LTD" and listing["company"]["rc_number"] == "9996517"
+
+    student = login(client, *PASSENGER_LOGIN)
+    full = _book(client, student, dep["id"], seats=4, names=["Ada Obi", "Tolu Ade", "Kemi Bello", "Femi Ojo"])
+    assert full.status_code == 201
+    other = login(client, "08000000002", "Second-Test-Password-2!")
+    assert "This departure is full" in _book(client, other, dep["id"]).json()["detail"]
+
+
+def test_each_booking_emails_a_ticket_and_payment_sends_a_confirmation(client, paystack, sent_emails):
+    admin = login(client, *ADMIN_LOGIN)
+    student = login(client, *PASSENGER_LOGIN)
+    _create_virtual_account(client, student)
+    dep = _travel_departure(client, admin, origin="Ado-Ekiti", destination="Ibadan", driver_id=_driver_id(client),
+                            price_per_seat="9000", deposit_percent=30, balance_due_hours=0)
+
+    bad = _book(client, student, dep["id"], email="not-an-email")
+    assert bad.status_code == 422 and "email" in bad.json()["detail"]
+    assert sent_emails == []
+
+    booked = _book(client, student, dep["id"], option="deposit", email="  Ada.Obi@Example.com ")
+    assert booked.status_code == 201, booked.text
+    ticket = booked.json()["booking"]
+    assert ticket["ticket_email"] == "ada.obi@example.com"
+    assert len(sent_emails) == 1
+    mail = sent_emails[0]
+    assert mail["to"] == "ada.obi@example.com" and ticket["ticket_code"] in mail["subject"]
+    assert ticket["ticket_code"] in mail["text"] and ticket["ticket_code"] in mail["html"]
+    assert "Ado-Ekiti" in mail["text"] and "Ibadan" in mail["text"]
+    assert "9930000001" in mail["text"] and "₦2,700" in mail["text"]          # 30% deposit, paid to their account
+    assert "Keep your ticket code private" in mail["text"]
+    assert "driver is paid only after the trip is completed" in mail["text"]
+    assert "EKIMOVE LTD (RC 9996517)" in mail["text"]
+
+    # The deposit arrives: a deposit confirmation; then the balance: a "fully paid" email.
+    assert _signed_webhook(client, _deposit_event(paystack, "xmas-1", "2700")).json() == {"status": "matched"}
+    assert len(sent_emails) == 2 and sent_emails[1]["subject"].startswith("Deposit confirmed")
+    assert "₦6,300" in sent_emails[1]["text"]
+    assert _signed_webhook(client, _deposit_event(paystack, "xmas-2", "6300")).json() == {"status": "matched"}
+    assert len(sent_emails) == 3 and sent_emails[2]["subject"].startswith("Payment confirmed")
+    assert "fully paid" in sent_emails[2]["text"] and "Driver:" in sent_emails[2]["text"]
+
+
+def test_ticket_goes_to_the_account_email_and_nothing_is_sent_when_a_booking_fails(client, sent_emails):
+    admin = login(client, *ADMIN_LOGIN)
+    student = login(client, *PASSENGER_LOGIN)
+    with session_for(client) as db:
+        user = db.scalar(select(User).where(User.phone == PASSENGER_LOGIN[0]))
+        user.email = "passenger.one@example.com"
+        db.commit()
+    dep = _travel_departure(client, admin, seats_total=1)
+    assert _book(client, student, dep["id"]).status_code == 201
+    assert [m["to"] for m in sent_emails] == ["passenger.one@example.com"]
+    # A refused booking (no seats left) sends nothing.
+    assert _book(client, student, dep["id"]).status_code == 409
+    assert len(sent_emails) == 1
+
+
+def test_a_failed_email_service_never_blocks_a_booking(client, monkeypatch):
+    import app.messaging as messaging
+    import app.ticket_emails as ticket_emails
+    monkeypatch.setattr(ticket_emails, "SEND_IN_BACKGROUND", False)
+    monkeypatch.setattr(messaging, "email_configured", lambda: True)
+
+    def broken(*args, **kwargs):
+        raise messaging.MessagingError("The email service couldn't be reached.")
+
+    monkeypatch.setattr(messaging, "send_email", broken)
+    admin = login(client, *ADMIN_LOGIN)
+    student = login(client, *PASSENGER_LOGIN)
+    dep = _travel_departure(client, admin)
+    assert _book(client, student, dep["id"], email="ada@example.com").status_code == 201

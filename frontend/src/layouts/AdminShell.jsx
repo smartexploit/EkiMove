@@ -31,7 +31,7 @@ const NAV = [
   ['/admin/map', 'Live map', MapIcon],
   ['/admin/dispatch', 'Dispatch', Route],
   ['/admin/loads', 'Loads', Truck],
-  ['/admin/travel', 'Student travel', Bus],
+  ['/admin/travel', 'Travel', Bus],
   ['/admin/support', 'Support', LifeBuoy],
   ['/admin/people', 'People', Users],
   ['/admin/payments', 'Payments', Wallet],

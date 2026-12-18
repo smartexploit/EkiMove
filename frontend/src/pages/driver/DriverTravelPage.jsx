@@ -73,7 +73,7 @@ function BusTrip({ trip, onChanged }) {
       {['open', 'closed', 'departed'].includes(trip.status) && (
         <form className="row" onSubmit={board} style={{ alignItems: 'flex-end' }}>
           <label className="field" style={{ flex: '1 1 180px' }}>
-            <span className="field-label">Student’s ticket code</span>
+            <span className="field-label">Passenger’s ticket code</span>
             <input className="input" required minLength={4} maxLength={20} value={code} autoCapitalize="characters"
               onChange={(e) => setCode(e.target.value.toUpperCase())} placeholder="EKT…" />
           </label>
@@ -109,11 +109,11 @@ export default function DriverTravelPage() {
   const [trips, setTrips] = useState({ loaded: false, list: [] })
   const [error, setError] = useState('')
   const load = useCallback(() => getMyBusTrips().then((list) => setTrips({ loaded: true, list }))
-    .catch((err) => setError(err.message || 'Could not load your bus trips.')), [])
+    .catch((err) => setError(err.message || 'Could not load your travel trips.')), [])
   useEffect(() => {
     let active = true
     getMyBusTrips().then((list) => active && setTrips({ loaded: true, list }))
-      .catch((err) => active && setError(err.message || 'Could not load your bus trips.'))
+      .catch((err) => active && setError(err.message || 'Could not load your travel trips.'))
     return () => {
       active = false
     }
@@ -123,19 +123,19 @@ export default function DriverTravelPage() {
   const sharing = useShareBusLocation(onRoad)
 
   return (
-    <AppShell title="Bus trips" description="Your student travel departures. Board each student with their ticket code.">
+    <AppShell title="Travel trips" description="Your travel departures. Board each passenger with their ticket code.">
       <div className="stack">
         <Alert tone="error">{error}</Alert>
         {sharing === 'on' && (
-          <p className="instant-status is-paid"><LocateFixed size={18} aria-hidden="true" /> Sharing the bus location with students’ families. Keep this page open until you arrive.</p>
+          <p className="instant-status is-paid"><LocateFixed size={18} aria-hidden="true" /> Sharing your location with passengers’ families. Keep this page open until you arrive.</p>
         )}
         {sharing === 'off' && (
-          <Alert tone="warning">Turn on location for EkiMove so families can follow the bus.</Alert>
+          <Alert tone="warning">Turn on location for EkiMove so families can follow the trip.</Alert>
         )}
         {trips.loaded && trips.list.length === 0 && (
           <div className="card empty">
             <span className="empty-icon"><Bus size={28} aria-hidden="true" /></span>
-            <p className="muted">No bus trips are assigned to you yet. The EkiMove team will add you to a departure.</p>
+            <p className="muted">No travel trips are assigned to you yet. The EkiMove team will add you to a departure.</p>
           </div>
         )}
         {trips.list.map((t) => <BusTrip key={t.id} trip={t} onChanged={load} />)}

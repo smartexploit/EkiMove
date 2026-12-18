@@ -33,7 +33,7 @@ function BusTripsCard() {
   if (!count) return null
   return (
     <Link className="card row row-between" to="/driver/travel" style={{ textDecoration: 'none', color: 'inherit' }}>
-      <span className="row" style={{ gap: 10 }}><Bus size={22} aria-hidden="true" /> <strong>Bus trips</strong></span>
+      <span className="row" style={{ gap: 10 }}><Bus size={22} aria-hidden="true" /> <strong>Travel trips</strong></span>
       <span className="muted small">{count} departure{count === 1 ? '' : 's'} · Open passenger list</span>
     </Link>
   )

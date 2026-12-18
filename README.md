@@ -195,6 +195,22 @@ Passengers and drivers can chat with the EkiMove team under *Support*; the team 
 - **Setting up text messages (recommended: BulkSMSNigeria, ₦6.49 per text, DND numbers included):** create an account, buy units, request the sender ID `EkiMove` (choose *transactional/OTP* so it reaches DND numbers), generate an API token, then in Render set `SMS_PROVIDER=bulksmsnigeria`, `BULKSMS_API_TOKEN` and `SMS_SENDER_ID=EkiMove`. Termii also works: `SMS_PROVIDER=termii`, `TERMII_API_KEY`, and `TERMII_BASE_URL` from your Termii dashboard. **Backup:** set the keys for both services and the app tries the other one automatically when the main one refuses or can't be reached (logged as "sent through the backup service").
 - **Setting up email (optional):** Render's free plan blocks SMTP, so use Brevo's web API: `EMAIL_PROVIDER=brevo`, `BREVO_API_KEY`, `EMAIL_FROM_ADDRESS` (a sender verified in Brevo). Any SMTP server works on paid plans with `EMAIL_PROVIDER=smtp` and the `SMTP_*` settings. Email from a free Gmail address may land in spam; use an address on your own domain once you have one.
 
+## Travel home (cars and buses), emailed tickets
+
+Admin → Travel creates departures out of Ekiti (for example Ado-Ekiti to Akure, Ibadan or Lagos), each with its
+pickup spot, time, price per seat, seats and an approved driver with a **car or a bus**. Choosing the vehicle fills
+in its seats. Anyone can book, not only students; a matric number is optional.
+
+- **Ticket by email.** Each booking emails the passenger a ticket with its ticket code (shown only to the driver at
+  boarding), and a second email when a deposit or full payment is confirmed. Emails go out after the booking is
+  saved, so a slow email service never blocks a booking. Needs `EMAIL_PROVIDER` (Brevo or SMTP) and
+  `EMAIL_FROM_ADDRESS` on the server; without them, nothing is emailed and bookings still work.
+- **Paying ahead with confidence.** A deposit (30% by default) holds the seat; with "Balance due" at 0 hours the
+  passenger pays the rest at the pickup point by transfer to their EkiMove account, confirmed in seconds. Before
+  booking, passengers see the driver's first name and rating and the vehicle (not the plate), a note that EkiMove
+  holds the money until the trip is completed, the refund rules, and EKIMOVE LTD's RC number
+  (`COMPANY_LEGAL_NAME`, `COMPANY_RC_NUMBER`).
+
 ## Passenger location until pickup, and agreed extra charges
 
 **Live location until pickup.** While the driver is coming (assigned or arriving), the

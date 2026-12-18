@@ -1031,6 +1031,8 @@ class TravelBooking(Base):
     status: Mapped[str] = mapped_column(String(20), default="awaiting_payment", nullable=False, index=True)
     matric_number: Mapped[str | None] = mapped_column(String(40), nullable=True)
     kin_phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    # Where the emailed ticket goes (the passenger's account email by default).
+    ticket_email: Mapped[str | None] = mapped_column(String(254), nullable=True)
     # The student agreed that their name may be shared with their school.
     share_with_school: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     checked_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

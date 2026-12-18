@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { goToInterswitch } from '../../utils/interswitch.js'
-import { ArrowRight, Bus, Clock, MapPin, Share2, Ticket, Users } from 'lucide-react'
+import { ArrowRight, BadgeCheck, Bus, Car, Clock, MapPin, Share2, ShieldCheck, Star, Ticket, Users } from 'lucide-react'
 import AppShell from '../../layouts/AppShell.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import CopyButton from '../../components/ui/CopyButton.jsx'
@@ -22,8 +22,34 @@ const MAX_SEATS = 4
 
 const naira = (value) => formatNaira(value, { decimals: 0 })
 
-function BookingForm({ departure, user, onBooked, onClose }) {
+/** Why it's safe to pay ahead: shown before booking and on the booking form. */
+function MoneyPromise({ company, departure }) {
+  return (
+    <div className="money-promise stack stack-sm" aria-label="How your money is protected">
+      <p className="row small" style={{ gap: 6, margin: 0, fontWeight: 700 }}>
+        <ShieldCheck size={17} aria-hidden="true" /> Your money is protected
+      </p>
+      <ul className="small">
+        <li>EkiMove holds your payment. The driver is paid only after you arrive.</li>
+        <li>
+          Full refund if you cancel before {departure ? travelTime(departure.refund_cutoff_at) : 'the cut-off on your ticket'},
+          and always if EkiMove cancels the trip.
+        </li>
+        <li>Your ticket and trip code are emailed to you as soon as you book.</li>
+      </ul>
+      {company?.name && (
+        <p className="muted small" style={{ margin: 0 }}>
+          {company.name}, registered with the CAC (RC {company.rc_number})
+          {company.support_phone ? ` · Help: ${company.support_phone}` : ''}
+        </p>
+      )}
+    </div>
+  )
+}
+
+function BookingForm({ departure, user, company, onBooked, onClose }) {
   const [seats, setSeats] = useState(1)
+  const [email, setEmail] = useState(user?.email || '')
   const [names, setNames] = useState([user?.full_name || ''])
   const [option, setOption] = useState(departure.deposit_available ? 'deposit' : 'full')
   const [matric, setMatric] = useState('')
@@ -50,7 +76,7 @@ function BookingForm({ departure, user, onBooked, onClose }) {
       const data = await bookSeats({
         departure_id: departure.id, seats, traveller_names: names.map((n) => n.trim()),
         payment_option: option, matric_number: matric.trim() || null, kin_phone: kin.trim() || null,
-        share_with_school: share,
+        share_with_school: share && Boolean(matric.trim()), email: email.trim(),
       })
       onBooked(data.booking)
     } catch (err) {
@@ -78,9 +104,15 @@ function BookingForm({ departure, user, onBooked, onClose }) {
             onChange={(event) => setNames((all) => all.map((n, j) => (j === i ? event.target.value : n)))} />
         </label>
       ))}
+      <label className="field">
+        <span className="field-label">Email for your ticket</span>
+        <input className="input" type="email" required autoComplete="email" maxLength={254} value={email}
+          onChange={(event) => setEmail(event.target.value)} placeholder="you@example.com" />
+        <span className="field-hint">We email your ticket and trip code here, and again when your payment is confirmed.</span>
+      </label>
       <div className="form-grid">
         <label className="field">
-          <span className="field-label">Matric number (optional)</span>
+          <span className="field-label">Matric number (students only, optional)</span>
           <input className="input" maxLength={40} value={matric} onChange={(event) => setMatric(event.target.value)}
             placeholder="e.g. EKSU/2021/1234" autoCapitalize="characters" />
         </label>
@@ -105,22 +137,27 @@ function BookingForm({ departure, user, onBooked, onClose }) {
             <span className="choice-body">
               <span className="choice-title">Pay {departure.deposit_percent}% now: {naira(deposit)}</span>
               <span className="choice-sub">
-                Pay the other {naira(total - deposit)} in the app by {travelTime(departure.balance_due_at)}.
+                {new Date(departure.balance_due_at).getTime() >= new Date(departure.departs_at).getTime()
+                  ? `Pay the other ${naira(total - deposit)} at the pickup point, before you board.`
+                  : `Pay the other ${naira(total - deposit)} in the app by ${travelTime(departure.balance_due_at)}.`}
               </span>
             </span>
           </label>
         )}
       </fieldset>
-      <label className="check-row">
-        <input type="checkbox" checked={share} onChange={(event) => setShare(event.target.checked)} />
-        <span className="small">
-          I agree that EkiMove may share my name, matric number and travel details with {departure.origin} for
-          students’ safety records.
-        </span>
-      </label>
+      {matric.trim() && (
+        <label className="check-row">
+          <input type="checkbox" checked={share} onChange={(event) => setShare(event.target.checked)} />
+          <span className="small">
+            I agree that EkiMove may share my name, matric number and travel details with my school for
+            students’ safety records.
+          </span>
+        </label>
+      )}
+      <MoneyPromise company={company} departure={departure} />
       <p className="muted small">
-        We hold your seat for 1 hour while you pay. Cancel before {travelTime(departure.refund_cutoff_at)} for a full
-        refund; after that, payments can’t be refunded.
+        We hold your seat for 1 hour while you pay. After {travelTime(departure.refund_cutoff_at)}, payments
+        can’t be refunded if you cancel.
       </p>
       <div className="row">
         <button type="submit" className="btn btn-primary" disabled={busy}>
@@ -132,7 +169,23 @@ function BookingForm({ departure, user, onBooked, onClose }) {
   )
 }
 
-function DepartureCard({ departure, user, open, onOpen, onBooked }) {
+function DriverPreview({ driver }) {
+  if (!driver) return <p className="muted small">The driver and vehicle are confirmed before departure.</p>
+  const Icon = driver.vehicle_kind === 'bus' ? Bus : Car
+  return (
+    <div className="driver-preview row small" style={{ gap: 8 }}>
+      <Icon size={18} aria-hidden="true" />
+      <span>
+        <strong>{driver.vehicle_name || (driver.vehicle_kind === 'bus' ? 'Bus' : 'Car')}</strong>
+        {driver.vehicle_seats ? ` · ${driver.vehicle_seats} seats` : ''}
+        {driver.first_name ? <> · Driver {driver.first_name} <BadgeCheck size={14} aria-label="verified" style={{ verticalAlign: '-2px' }} /></> : null}
+        {driver.rating ? <> · <Star size={13} aria-hidden="true" style={{ verticalAlign: '-1px' }} /> {driver.rating.toFixed(1)} ({driver.ratings})</> : ' · New driver'}
+      </span>
+    </div>
+  )
+}
+
+function DepartureCard({ departure, user, company, open, onOpen, onBooked }) {
   return (
     <article className="card stack travel-card">
       <div className="row row-between" style={{ alignItems: 'flex-start', flexWrap: 'nowrap', gap: 12 }}>
@@ -152,9 +205,10 @@ function DepartureCard({ departure, user, open, onOpen, onBooked }) {
         {departure.drop_off && <div><dt><MapPin size={15} aria-hidden="true" /> Drop-off</dt><dd>{departure.drop_off}</dd></div>}
         <div><dt><Users size={15} aria-hidden="true" /> Seats left</dt><dd>{departure.seats_left} of {departure.seats_total}</dd></div>
       </dl>
+      <DriverPreview driver={departure.driver} />
       {departure.notes && <p className="muted small">{departure.notes}</p>}
       {open ? (
-        <BookingForm departure={departure} user={user} onBooked={onBooked} onClose={() => onOpen(null)} />
+        <BookingForm departure={departure} user={user} company={company} onBooked={onBooked} onClose={() => onOpen(null)} />
       ) : (
         <div>
           <button type="button" className="btn btn-primary" onClick={() => onOpen(departure.id)}
@@ -190,7 +244,7 @@ function CardPay({ ticket, onPaid }) {
       }
       goToInterswitch(result.checkout, {
         returnPath: `/travel?ticket=${ticket.id}`,
-        itemName: `EkiMove bus ticket ${ticket.ticket_code}`,
+        itemName: `EkiMove travel ticket ${ticket.ticket_code}`,
         customerName: getStoredUser()?.full_name || '',
         customerId: ticket.ticket_code,
       })
@@ -282,7 +336,7 @@ function minutesAgo(iso) {
   return minutes < 1 ? 'just now' : `${minutes} min ago`
 }
 
-/** On the travel day: where the bus is, a link for family, and SOS. */
+/** On the travel day: where the vehicle is, a link for family, and SOS. */
 function LiveTrip({ ticket, onChanged }) {
   const dep = ticket.departure
   const [busy, setBusy] = useState(false)
@@ -291,7 +345,7 @@ function LiveTrip({ ticket, onChanged }) {
   const link = ticket.share_path ? `${window.location.origin}${ticket.share_path}` : ''
   const markers = useMemo(() => (ticket.bus_location ? [{
     id: 'bus', kind: 'driver', latitude: ticket.bus_location.latitude, longitude: ticket.bus_location.longitude,
-    label: 'BUS', popup: `Your bus${ticket.bus?.plate_number ? ` · ${ticket.bus.plate_number}` : ''}`,
+    label: 'YOU', popup: `Your ride${ticket.bus?.plate_number ? ` · ${ticket.bus.plate_number}` : ''}`,
   }] : []), [ticket.bus_location, ticket.bus])
 
   async function share() {
@@ -300,9 +354,9 @@ function LiveTrip({ ticket, onChanged }) {
     try {
       const { path } = await shareBusTrip(ticket.id)
       const url = `${window.location.origin}${path}`
-      const text = `Follow my EkiMove bus from ${dep.origin} to ${dep.destination}:`
+      const text = `Follow my EkiMove trip from ${dep.origin} to ${dep.destination}:`
       if (navigator.share) {
-        await navigator.share({ title: 'My EkiMove bus trip', text, url }).catch(() => {})
+        await navigator.share({ title: 'My EkiMove trip', text, url }).catch(() => {})
       } else if (navigator.clipboard) {
         await navigator.clipboard.writeText(`${text} ${url}`)
         setCopied('Link copied. Paste it in WhatsApp or a text to your family.')
@@ -330,7 +384,7 @@ function LiveTrip({ ticket, onChanged }) {
     <div className="stack stack-sm live-trip">
       {ticket.bus?.plate_number && (
         <p className="small row" style={{ gap: 6 }}>
-          <Bus size={15} aria-hidden="true" /> {ticket.bus.vehicle_name || 'Bus'} <span className="plate plate-light">{ticket.bus.plate_number}</span>
+          <Car size={15} aria-hidden="true" /> {ticket.bus.vehicle_name || 'Your vehicle'} <span className="plate plate-light">{ticket.bus.plate_number}</span>
           {ticket.bus.driver_name ? ` · Driver ${ticket.bus.driver_name}` : ''}
         </p>
       )}
@@ -338,12 +392,12 @@ function LiveTrip({ ticket, onChanged }) {
         <>
           <p className="instant-status">
             On the road since {ticket.departed_at ? travelTime(ticket.departed_at) : 'departure'}.
-            {ticket.bus_location ? ` Bus location updated ${minutesAgo(ticket.bus_location.updated_at)}.` : ' Waiting for the bus’s location.'}
+            {ticket.bus_location ? ` Location updated ${minutesAgo(ticket.bus_location.updated_at)}.` : ' Waiting for the vehicle’s location.'}
           </p>
-          {markers.length > 0 && <LazyMap markers={markers} height={240} label="Where your bus is" />}
+          {markers.length > 0 && <LazyMap markers={markers} height={240} label="Where your vehicle is" />}
         </>
       )}
-      {dep.status === 'completed' && <p className="instant-status is-paid">Your bus has arrived. Welcome home!</p>}
+      {dep.status === 'completed' && <p className="instant-status is-paid">You’ve arrived. Welcome home!</p>}
       <Alert tone="error">{error}</Alert>
       <Alert tone="success">{copied}</Alert>
       {!ended && (
@@ -354,11 +408,11 @@ function LiveTrip({ ticket, onChanged }) {
           {link && <button type="button" className="btn btn-ghost btn-sm" onClick={stop} disabled={busy}>Stop sharing</button>}
           {ticket.sos_available && (
             <SOSButton sosPath={`/api/v1/travel/bookings/${ticket.id}/sos`} withLocation
-              subject={`your bus to ${dep.destination}`} />
+              subject={`your trip to ${dep.destination}`} />
           )}
         </div>
       )}
-      {link && !ended && <p className="muted small">Trip sharing is on: anyone with your link can follow the bus until you arrive.</p>}
+      {link && !ended && <p className="muted small">Trip sharing is on: anyone with your link can follow your trip until you arrive.</p>}
     </div>
   )
 }
@@ -414,10 +468,13 @@ function TicketCard({ ticket, payment, onChanged }) {
       </dl>
       {ticket.status === 'paid' && (
         <p className="instant-status is-paid">
-          {ticket.checked_in ? 'You’ve boarded. Safe journey!' : 'Show this ticket code at the bus on the day.'}
+          {ticket.checked_in ? 'You’ve boarded. Safe journey!' : 'Show this ticket code to your driver when you board. Keep it private.'}
         </p>
       )}
       {['reserved', 'paid'].includes(ticket.status) && <LiveTrip ticket={ticket} onChanged={onChanged} />}
+      {ticket.ticket_email && (
+        <p className="muted small">Ticket emailed to {ticket.ticket_email}.</p>
+      )}
       {ticket.status === 'awaiting_payment' && ticket.hold_expires_at && (
         <Alert tone="warning">Pay {naira(ticket.due_now)} by {travelTime(ticket.hold_expires_at)} to keep your seat.</Alert>
       )}
@@ -452,7 +509,7 @@ function TicketCard({ ticket, payment, onChanged }) {
 }
 
 export default function TravelPage() {
-  const [departures, setDepartures] = useState({ loaded: false, list: [], destinations: [] })
+  const [departures, setDepartures] = useState({ loaded: false, list: [], destinations: [], company: null })
   const [tickets, setTickets] = useState({ list: [], payment: { instant: false, bank: null } })
   const [destination, setDestination] = useState('')
   const [openId, setOpenId] = useState(null)
@@ -463,20 +520,20 @@ export default function TravelPage() {
 
   const load = useCallback(() => Promise.all([getDepartures(), getMyTickets()])
     .then(([deps, mine]) => {
-      setDepartures({ loaded: true, list: deps.departures, destinations: deps.destinations })
+      setDepartures({ loaded: true, list: deps.departures, destinations: deps.destinations, company: deps.company })
       setTickets({ list: mine.bookings, payment: mine.payment })
     })
-    .catch((err) => setError(err.message || 'Could not load the buses.')), [])
+    .catch((err) => setError(err.message || 'Could not load the trips.')), [])
 
   useEffect(() => {
     let active = true
     Promise.all([getDepartures(), getMyTickets()])
       .then(([deps, mine]) => {
         if (!active) return
-        setDepartures({ loaded: true, list: deps.departures, destinations: deps.destinations })
+        setDepartures({ loaded: true, list: deps.departures, destinations: deps.destinations, company: deps.company })
         setTickets({ list: mine.bookings, payment: mine.payment })
       })
-      .catch((err) => active && setError(err.message || 'Could not load the buses.'))
+      .catch((err) => active && setError(err.message || 'Could not load the trips.'))
     return () => {
       active = false
     }
@@ -500,7 +557,7 @@ export default function TravelPage() {
     }
   }, [returnedTicket, load])
 
-  // While a bus is on the road (or about to leave), keep the ticket fresh.
+  // While a trip is on the road (or about to leave), keep the ticket fresh.
   const live = tickets.list.some((t) => t.sos_available || t.departure.status === 'departed')
   useEffect(() => {
     if (!live) return undefined
@@ -514,7 +571,7 @@ export default function TravelPage() {
 
   return (
     <AppShell title="Travel home"
-      description="Book your seat on an EkiMove bus for the holidays. Pay in full or a deposit, then show your ticket at the bus.">
+      description="Book a seat home for the holidays with a verified EkiMove driver. Pay in full or a deposit, and get your ticket by email.">
       <div className="stack stack-lg">
         <Alert tone="error">{error}</Alert>
         <Alert tone="info">{notice}</Alert>
@@ -527,7 +584,7 @@ export default function TravelPage() {
         )}
 
         <section className="stack" aria-labelledby="buses-title">
-          <h2 id="buses-title" className="section-title title-with-icon"><Bus size={20} aria-hidden="true" /> Upcoming buses</h2>
+          <h2 id="buses-title" className="section-title title-with-icon"><Car size={20} aria-hidden="true" /> Upcoming trips</h2>
           {departures.destinations.length > 1 && (
             <div className="filter-pills" role="group" aria-label="Choose where you’re going">
               <button type="button" className="pill" aria-pressed={!destination} onClick={() => setDestination('')}>All</button>
@@ -538,18 +595,19 @@ export default function TravelPage() {
           )}
           {departures.loaded && shown.length === 0 && (
             <div className="card empty">
-              <span className="empty-icon"><Bus size={28} aria-hidden="true" /></span>
-              <p className="muted">No buses are open for booking yet. Check back soon: new dates are added for the holidays.</p>
+              <span className="empty-icon"><Car size={28} aria-hidden="true" /></span>
+              <p className="muted">No trips are open for booking yet. Check back soon: new dates are added for the holidays.</p>
             </div>
           )}
           {shown.map((d) => (
-            <DepartureCard key={d.id} departure={d} user={user} open={openId === d.id} onOpen={setOpenId}
+            <DepartureCard key={d.id} departure={d} user={user} company={departures.company} open={openId === d.id} onOpen={setOpenId}
               onBooked={() => {
                 setOpenId(null)
                 load()
                 window.scrollTo({ top: 0, behavior: 'smooth' })
               }} />
           ))}
+          {shown.length > 0 && <MoneyPromise company={departures.company} />}
         </section>
 
         {past.length > 0 && (

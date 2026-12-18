@@ -5494,3 +5494,34 @@ a.chip {
   color: var(--ink);
   overflow-wrap: anywhere;
 }
+
+/* Travel: why it's safe to pay ahead, and who is driving */
+.money-promise {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--green-50, #eef7f1);
+  color: var(--ink);
+}
+
+.money-promise ul {
+  margin: 0;
+  padding-left: 18px;
+}
+
+.money-promise li {
+  margin: 2px 0;
+}
+
+.driver-preview {
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: var(--gold-100);
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.driver-preview svg {
+  flex-shrink: 0;
+}

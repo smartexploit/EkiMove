@@ -77,7 +77,7 @@ export default function DashboardPage() {
             <span className="instant-icon" aria-hidden="true"><Bus size={20} /></span>
             <span className="stack stack-sm">
               <strong>Travelling home for the holidays?</strong>
-              <span className="muted small">Book your seat on an EkiMove bus to Lagos, Ibadan, Abeokuta, Akure or Abuja.</span>
+              <span className="muted small">Book a seat home for the holidays: Lagos, Ibadan, Akure and more.</span>
             </span>
           </span>
           <ArrowRight size={20} aria-hidden="true" />

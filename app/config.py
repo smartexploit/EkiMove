@@ -83,6 +83,9 @@ class Settings(BaseSettings):
     bank_transfer_account_number: str | None = None
     bank_transfer_account_name: str | None = None
     support_phone: str | None = None
+    # Shown on tickets and booking pages so passengers can check who they pay.
+    company_legal_name: str = "EKIMOVE LTD"
+    company_rc_number: str = "9996517"
     support_email: str | None = None
     support_whatsapp: str | None = None
 

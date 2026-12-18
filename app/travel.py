@@ -38,6 +38,7 @@ from app.auth import get_current_user, require_staff
 from app.config import settings
 from app.database import get_db
 from app.driver_applications import vehicle_name
+from app.ticket_emails import clean_email, queue_ticket_email
 from app.models import (AuditLog, Driver, EarningEntry, Incident, TravelBooking, TravelDeparture, TravelPayment, User,
                         Vehicle)
 
@@ -50,6 +51,8 @@ MAX_SEATS_PER_BOOKING = 4
 ACTIVE = ("awaiting_payment", "reserved", "paid")
 CONFIRMED = ("reserved", "paid")
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+# Vehicles that can run a travel departure: buses, and cars for smaller groups.
+TRAVEL_VEHICLE_TYPES = ("bus", "car", "standard")
 CENT = Decimal("0.01")
 SHARE_GRACE = timedelta(hours=6)        # a family link keeps working this long after arrival
 SOS_OPENS_BEFORE = timedelta(hours=2)   # SOS shows on the ticket from shortly before departure
@@ -162,8 +165,9 @@ def apply_payment(db: Session, booking: TravelBooking, amount: Decimal, method: 
     dep = db.get(TravelDeparture, booking.departure_id)
     _audit(db, actor_id, "travel.payment", "travel_booking", booking.id,
            f"{_naira(amount)} received ({method}) for ticket {booking.ticket_code}.")
+    queue_ticket_email(db, booking, "payment")
     if booking.status == "paid":
-        body = f"Your seat to {dep.destination} is fully paid. Show ticket {booking.ticket_code} at the bus."
+        body = f"Your seat to {dep.destination} is fully paid. Show ticket {booking.ticket_code} to your driver when you board."
     else:
         body = (f"Deposit received. Pay the balance of {_naira(balance(booking))} before "
                 f"{balance_deadline(dep).astimezone(LAGOS):%a %d %b, %I:%M %p}.")
@@ -225,6 +229,32 @@ def _bus_details(db: Session, dep: TravelDeparture) -> dict:
     return {"driver_name": name, "plate_number": plate, "vehicle_name": about}
 
 
+def _driver_preview(db: Session, dep: TravelDeparture) -> dict | None:
+    """What a traveller sees before paying: first name, rating and the vehicle (no plate or phone)."""
+    if not dep.driver_id:
+        return None
+    from app.trips import rating_summary  # avoid an import cycle
+
+    driver = db.get(Driver, dep.driver_id)
+    user = db.get(User, driver.user_id) if driver else None
+    if user is None:
+        return None
+    vehicle = db.get(Vehicle, dep.vehicle_id) if dep.vehicle_id else None
+    rating = rating_summary(db, user.id)
+    return {
+        "first_name": (user.full_name or "").split()[0] if user.full_name else None,
+        "rating": rating["average"], "ratings": rating["count"], "verified": True,
+        "vehicle_name": vehicle_name(vehicle),
+        "vehicle_kind": (None if vehicle is None else "bus" if vehicle.vehicle_type == "bus" else "car"),
+        "vehicle_seats": vehicle.capacity if vehicle else None,
+    }
+
+
+def company_view() -> dict:
+    return {"name": settings.company_legal_name, "rc_number": settings.company_rc_number,
+            "support_phone": settings.support_phone, "support_whatsapp": settings.support_whatsapp}
+
+
 # ---------------------------------------------------------------- views
 
 def departure_view(db: Session, dep: TravelDeparture, now: datetime | None = None) -> dict:
@@ -241,6 +271,7 @@ def departure_view(db: Session, dep: TravelDeparture, now: datetime | None = Non
         "booking_closes_at": _iso(booking_closes(dep)),
         "bookable": dep.status == "open" and now < booking_closes(dep) and left > 0,
         "operator_name": dep.operator_name, "notes": dep.notes, "status": dep.status,
+        "driver": _driver_preview(db, dep),
     }
 
 
@@ -271,6 +302,7 @@ def booking_view(db: Session, booking: TravelBooking, dep: TravelDeparture | Non
         "departed_at": _iso(dep.departed_at), "completed_at": _iso(dep.completed_at),
         "share_path": f"/bus/{booking.share_token}" if booking.share_token else None,
         "sos_available": sos_open(dep, booking),
+        "ticket_email": booking.ticket_email,
     }
 
 
@@ -306,7 +338,7 @@ def list_departures(origin: str | None = Query(default=None, max_length=80),
     if destination:
         rows = [d for d in rows if d.destination.lower() == destination.lower()]
     return {"departures": [departure_view(db, d, now) for d in rows],
-            "origins": origins, "destinations": destinations}
+            "origins": origins, "destinations": destinations, "company": company_view()}
 
 
 class BookingIn(BaseModel):
@@ -318,6 +350,8 @@ class BookingIn(BaseModel):
     matric_number: str | None = Field(default=None, max_length=40)
     kin_phone: str | None = Field(default=None, max_length=32)
     share_with_school: bool = False
+    # Where to email the ticket; the account's email when left out.
+    email: str | None = Field(default=None, max_length=254)
 
     @field_validator("traveller_names")
     @classmethod
@@ -335,6 +369,9 @@ def book_seats(payload: BookingIn, current_user: User = Depends(get_current_user
         raise HTTPException(status_code=403, detail="Use a passenger account to book seats.")
     if len(payload.traveller_names) != payload.seats:
         raise HTTPException(status_code=422, detail="Give one name for each seat.")
+    ticket_email = clean_email(payload.email) if payload.email else clean_email(current_user.email)
+    if payload.email and ticket_email is None:
+        raise HTTPException(status_code=422, detail="Check the email address for your ticket.")
     expire_holds(db)
     dep = db.scalar(select(TravelDeparture).where(TravelDeparture.id == payload.departure_id).with_for_update())
     now = _now()
@@ -345,8 +382,8 @@ def book_seats(payload: BookingIn, current_user: User = Depends(get_current_user
                                                     "Please pay in full.")
     left = dep.seats_total - seats_taken(db, dep.id)
     if payload.seats > left:
-        raise HTTPException(status_code=409, detail=(f"Only {left} seat{'s' if left != 1 else ''} left on this bus."
-                                                     if left > 0 else "This bus is full. Choose another departure."))
+        raise HTTPException(status_code=409, detail=(f"Only {left} seat{'s' if left != 1 else ''} left on this departure."
+                                                     if left > 0 else "This departure is full. Choose another one."))
     total = _money(Decimal(dep.price_per_seat) * payload.seats)
     booking = TravelBooking(
         departure_id=dep.id, user_id=current_user.id, ticket_code=_new_code(db), seats=payload.seats,
@@ -355,7 +392,7 @@ def book_seats(payload: BookingIn, current_user: User = Depends(get_current_user
         amount_paid=Decimal("0.00"), status="awaiting_payment",
         matric_number=(payload.matric_number or "").strip().upper() or None,
         kin_phone=(payload.kin_phone or "").strip() or None, share_with_school=payload.share_with_school,
-        created_at=now,
+        ticket_email=ticket_email, created_at=now,
     )
     if total == 0:
         booking.status = "paid"
@@ -363,6 +400,7 @@ def book_seats(payload: BookingIn, current_user: User = Depends(get_current_user
     db.flush()
     _audit(db, current_user.id, "travel.booked", "travel_booking", booking.id,
            f"{payload.seats} seat(s) to {dep.destination} ({booking.ticket_code}).")
+    queue_ticket_email(db, booking, "booked")
     db.commit()
     return {"booking": booking_view(db, booking, dep), "payment": _payment_options()}
 
@@ -455,7 +493,7 @@ def shared_bus(token: str, db: Session = Depends(get_db)) -> dict:
 
 class SOSIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    description: str = Field(default="I need help on the bus.", min_length=5, max_length=1000)
+    description: str = Field(default="I need help on my trip.", min_length=5, max_length=1000)
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)
 
@@ -467,23 +505,23 @@ def travel_sos(booking_id: int, payload: SOSIn, current_user: User = Depends(get
     booking = _my_booking(db, booking_id, current_user)
     dep = db.get(TravelDeparture, booking.departure_id)
     if not sos_open(dep, booking):
-        raise HTTPException(status_code=409, detail="SOS opens on your ticket from 2 hours before the bus leaves.")
+        raise HTTPException(status_code=409, detail="SOS opens on your ticket from 2 hours before departure.")
     bus = _bus_details(db, dep)
     where = bus_location(db, dep)
     lines = [
-        f"SOS from a student on the bus {dep.origin} to {dep.destination} "
+        f"SOS from a traveller on the trip {dep.origin} to {dep.destination} "
         f"({_aware(dep.departs_at).astimezone(LAGOS):%a %d %b, %H:%M}).",
-        f"Student: {current_user.full_name} ({current_user.phone or 'no phone'}), ticket {booking.ticket_code}, "
+        f"Traveller: {current_user.full_name} ({current_user.phone or 'no phone'}), ticket {booking.ticket_code}, "
         f"travellers: {', '.join(booking.traveller_names or [])}.",
-        f"Bus: {bus['driver_name'] or 'driver not set'}, {bus['plate_number'] or 'plate not set'}; "
+        f"Vehicle: {bus['driver_name'] or 'driver not set'}, {bus['plate_number'] or 'plate not set'}; "
         f"status {dep.status}.",
     ]
     if booking.kin_phone:
         lines.append(f"Parent or guardian: {booking.kin_phone}.")
     if payload.latitude is not None and payload.longitude is not None:
-        lines.append(f"Student's phone location: https://maps.google.com/?q={payload.latitude:.5f},{payload.longitude:.5f}")
+        lines.append(f"Traveller's phone location: https://maps.google.com/?q={payload.latitude:.5f},{payload.longitude:.5f}")
     if where:
-        lines.append(f"Bus last seen: https://maps.google.com/?q={where['latitude']:.5f},{where['longitude']:.5f}")
+        lines.append(f"Vehicle last seen: https://maps.google.com/?q={where['latitude']:.5f},{where['longitude']:.5f}")
     lines.append(f"What's happening: {' '.join(payload.description.split())}")
     incident = Incident(travel_booking_id=booking.id, reporter_user_id=current_user.id, severity="critical",
                         status="open", description="\n".join(lines))
@@ -491,7 +529,7 @@ def travel_sos(booking_id: int, payload: SOSIn, current_user: User = Depends(get
     db.flush()
     from app.push import notify_admins  # avoid an import cycle
 
-    notify_admins(db, "SOS on a student bus", f"{dep.origin} to {dep.destination}: {current_user.full_name}. Act now.",
+    notify_admins(db, "SOS on a travel trip", f"{dep.origin} to {dep.destination}: {current_user.full_name}. Act now.",
                   url="/admin/incidents", tag=f"travel-sos-{booking.id}", urgent=True,
                   permission=("dispatch", "support", "travel"))
     _audit(db, current_user.id, "travel.sos_reported", "incident", incident.id,
@@ -532,7 +570,7 @@ def _clean_departure(db: Session, payload: DepartureIn, dep: TravelDeparture | N
         if isinstance(data[key], str):
             data[key] = " ".join(data[key].split()) or None
     if data["vehicle_id"] is not None and data["driver_id"] is None:
-        raise HTTPException(status_code=422, detail="Choose the driver for this bus first.")
+        raise HTTPException(status_code=422, detail="Choose the driver for this vehicle first.")
     if data["driver_id"] is not None:
         driver = db.get(Driver, data["driver_id"])
         if driver is None or driver.verification_status != "approved":
@@ -542,13 +580,13 @@ def _clean_departure(db: Session, payload: DepartureIn, dep: TravelDeparture | N
         if vehicle is None or vehicle.driver_id != data["driver_id"] or not vehicle.is_approved:
             raise HTTPException(status_code=422, detail="That vehicle isn't an approved vehicle of this driver.")
         if data["seats_total"] > vehicle.capacity:
-            raise HTTPException(status_code=422, detail=f"This bus has {vehicle.capacity} seats. "
+            raise HTTPException(status_code=422, detail=f"This vehicle has {vehicle.capacity} seats. "
                                                         "Lower the number of seats.")
     if dep is not None:
         taken = seats_taken(db, dep.id)
         if data["seats_total"] < taken:
             raise HTTPException(status_code=422, detail=f"{taken} seats are already booked. "
-                                                        "The bus can't have fewer seats than that.")
+                                                        "The vehicle can't have fewer seats than that.")
     return data
 
 
@@ -597,18 +635,20 @@ def admin_departures(include_past: bool = False, db: Session = Depends(get_db),
 
 @router.get("/admin/travel/drivers")
 def admin_bus_drivers(db: Session = Depends(get_db), _staff: User = Depends(require_staff("travel"))) -> list[dict]:
-    """Approved drivers with an approved travel bus, to put on a departure."""
+    """Approved drivers with an approved bus or car, to put on a departure."""
     rows = db.execute(select(Driver, User, Vehicle).join(User, Driver.user_id == User.id)
                       .join(Vehicle, Vehicle.driver_id == Driver.id)
                       .where(Driver.verification_status == "approved", User.is_active.is_(True),
-                             Vehicle.vehicle_type == "bus", Vehicle.is_approved.is_(True))
+                             Vehicle.vehicle_type.in_(TRAVEL_VEHICLE_TYPES), Vehicle.is_approved.is_(True))
                       .order_by(User.full_name)).all()
     out: dict[int, dict] = {}
     for driver, user, vehicle in rows:
         entry = out.setdefault(driver.id, {"driver_id": driver.id, "name": user.full_name, "phone": user.phone,
                                            "buses": []})
         entry["buses"].append({"vehicle_id": vehicle.id, "plate_number": vehicle.plate_number,
-                               "seats": vehicle.capacity})
+                               "seats": vehicle.capacity,
+                               "kind": "bus" if vehicle.vehicle_type == "bus" else "car",
+                               "name": vehicle_name(vehicle)})
     return list(out.values())
 
 
@@ -649,7 +689,7 @@ def admin_update_departure(departure_id: int, payload: DepartureIn, db: Session 
         users = db.scalars(select(TravelBooking.user_id).where(TravelBooking.departure_id == dep.id,
                                                                TravelBooking.status.in_(ACTIVE))).all()
         _notify(db, set(users), "Departure time changed",
-                f"Your bus to {dep.destination} now leaves {data['departs_at'].astimezone(LAGOS):%a %d %b, %I:%M %p}.")
+                f"Your trip to {dep.destination} now leaves {data['departs_at'].astimezone(LAGOS):%a %d %b, %I:%M %p}.")
     db.commit()
     return _admin_departure(db, dep)
 
@@ -701,7 +741,7 @@ def _set_status(db: Session, dep: TravelDeparture, status: str, actor_id: int | 
                 booking.refund_amount, booking.refund_status = _money(booking.amount_paid), "due"
         _notify(db, {b.user_id for b in bookings if b.status == "cancelled" and b.cancelled_at == now},
                 "Departure cancelled",
-                f"Sorry, the bus to {dep.destination} was cancelled. Any money you paid will be refunded.")
+                f"Sorry, the trip to {dep.destination} was cancelled. Any money you paid will be refunded.")
     _audit(db, actor_id, f"travel.departure_{status}", "travel_departure", dep.id, f"Marked {status}.")
 
 
@@ -783,7 +823,7 @@ def admin_record_payment(booking_id: int, payload: PaymentIn, db: Session = Depe
     if booking.status == "expired":
         dep = db.get(TravelDeparture, booking.departure_id)
         if dep.seats_total - seats_taken(db, dep.id) < booking.seats:
-            raise HTTPException(status_code=409, detail="This hold expired and the bus has no free seats now.")
+            raise HTTPException(status_code=409, detail="This hold expired and there are no free seats now.")
         booking.status = "awaiting_payment"
     amount = _money(payload.amount)
     if amount > balance(booking):
@@ -819,7 +859,7 @@ def _check_in(db: Session, dep: TravelDeparture, code: str, actor_id: int) -> Tr
     code = "".join(code.split()).upper()
     booking = db.scalar(select(TravelBooking).where(TravelBooking.ticket_code == code))
     if booking is None or booking.departure_id != dep.id:
-        raise HTTPException(status_code=404, detail="No ticket with that code on this bus.")
+        raise HTTPException(status_code=404, detail="No ticket with that code on this trip.")
     if dep.status in ("completed", "cancelled"):
         raise HTTPException(status_code=409, detail=f"This departure is {dep.status}.")
     if booking.status != "paid":
@@ -857,7 +897,7 @@ def admin_message_travellers(departure_id: int, payload: MessageIn, db: Session 
     dep = _departure(db, departure_id)
     users = set(db.scalars(select(TravelBooking.user_id).where(TravelBooking.departure_id == dep.id,
                                                                TravelBooking.status.in_(CONFIRMED))).all())
-    _notify(db, users, f"Your bus to {dep.destination}", " ".join(payload.message.split()))
+    _notify(db, users, f"Your trip to {dep.destination}", " ".join(payload.message.split()))
     _audit(db, staff.id, "travel.message", "travel_departure", dep.id, f"Message to {len(users)} traveller(s).")
     db.commit()
     return {"sent_to": len(users)}

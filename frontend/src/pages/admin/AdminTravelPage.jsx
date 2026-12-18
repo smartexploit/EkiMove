@@ -12,11 +12,11 @@ import { formatNaira } from '../../utils/format.js'
 import { travelTime } from '../../utils/travel.js'
 
 const naira = (value) => formatNaira(value, { decimals: 0 })
-const SCHOOLS = ['EKSU', 'FUOYE', 'FUTIA']
-const CITIES = ['Lagos', 'Ibadan', 'Abeokuta', 'Akure', 'Abuja']
+const SCHOOLS = ['Ado-Ekiti', 'EKSU', 'FUOYE', 'FUTIA']
+const CITIES = ['Lagos', 'Ibadan', 'Akure', 'Abeokuta', 'Abuja']
 const EMPTY = {
-  origin: 'EKSU', pickup_spot: 'EKSU main gate', destination: '', drop_off: '', departs_at: '', seats_total: 18,
-  price_per_seat: '', allow_deposit: true, deposit_percent: 50, balance_due_hours: 24, refund_cutoff_hours: 48,
+  origin: 'Ado-Ekiti', pickup_spot: '', destination: '', drop_off: '', departs_at: '', seats_total: 4,
+  price_per_seat: '', allow_deposit: true, deposit_percent: 30, balance_due_hours: 0, refund_cutoff_hours: 24,
   operator_name: '', driver_id: '', vehicle_id: '', notes: '',
 }
 
@@ -44,6 +44,11 @@ function DepartureForm({ initial, drivers, onSaved, onCancel }) {
     setForm((f) => ({ ...f, [key]: value, ...(key === 'driver_id' ? { vehicle_id: '' } : {}) }))
   }
   const driver = drivers.find((d) => String(d.driver_id) === String(form.driver_id))
+  // Choosing a vehicle sells all its passenger seats by default (a car's 4, a bus's 18).
+  const chooseVehicle = (event) => {
+    const vehicle = (driver?.buses || []).find((v) => String(v.vehicle_id) === event.target.value)
+    setForm((f) => ({ ...f, vehicle_id: event.target.value, ...(vehicle ? { seats_total: vehicle.seats } : {}) }))
+  }
 
   async function submit(event) {
     event.preventDefault()
@@ -76,7 +81,7 @@ function DepartureForm({ initial, drivers, onSaved, onCancel }) {
       <datalist id="travel-schools">{SCHOOLS.map((s) => <option key={s} value={s} />)}</datalist>
       <datalist id="travel-cities">{CITIES.map((s) => <option key={s} value={s} />)}</datalist>
       <div className="form-grid">
-        <label className="field"><span className="field-label">From (school)</span>
+        <label className="field"><span className="field-label">From (town or school)</span>
           <input className="input" list="travel-schools" required minLength={2} maxLength={80} value={form.origin} onChange={set('origin')} /></label>
         <label className="field"><span className="field-label">Pickup spot</span>
           <input className="input" required minLength={3} maxLength={160} value={form.pickup_spot} onChange={set('pickup_spot')} /></label>
@@ -88,15 +93,19 @@ function DepartureForm({ initial, drivers, onSaved, onCancel }) {
           <input className="input" type="datetime-local" required value={form.departs_at} onChange={set('departs_at')} /></label>
         <label className="field"><span className="field-label">Price per seat (₦)</span>
           <input className="input" type="number" min="0" step="50" required value={form.price_per_seat} onChange={set('price_per_seat')} /></label>
-        <label className="field"><span className="field-label">Bus driver (optional for now)</span>
+        <label className="field"><span className="field-label">Driver (optional for now)</span>
           <select className="select" value={form.driver_id} onChange={set('driver_id')}>
             <option value="">Not chosen yet</option>
             {drivers.map((d) => <option key={d.driver_id} value={d.driver_id}>{d.name}</option>)}
           </select></label>
-        <label className="field"><span className="field-label">Bus</span>
-          <select className="select" value={form.vehicle_id} onChange={set('vehicle_id')} disabled={!driver}>
-            <option value="">{driver ? 'Choose the bus' : 'Choose a driver first'}</option>
-            {(driver?.buses || []).map((b) => <option key={b.vehicle_id} value={b.vehicle_id}>{b.plate_number} ({b.seats} seats)</option>)}
+        <label className="field"><span className="field-label">Vehicle</span>
+          <select className="select" value={form.vehicle_id} onChange={chooseVehicle} disabled={!driver}>
+            <option value="">{driver ? 'Choose the vehicle' : 'Choose a driver first'}</option>
+            {(driver?.buses || []).map((b) => (
+              <option key={b.vehicle_id} value={b.vehicle_id}>
+                {b.kind === 'bus' ? 'Bus' : 'Car'}{b.name ? `: ${b.name}` : ''} · {b.plate_number} ({b.seats} seats)
+              </option>
+            ))}
           </select></label>
         <label className="field"><span className="field-label">Seats for sale</span>
           <input className="input" type="number" min="1" max="80" required value={form.seats_total} onChange={set('seats_total')} /></label>
@@ -105,7 +114,7 @@ function DepartureForm({ initial, drivers, onSaved, onCancel }) {
       </div>
       <label className="check-row">
         <input type="checkbox" checked={form.allow_deposit} onChange={set('allow_deposit')} />
-        <span>Let students pay a deposit first</span>
+        <span>Let travellers pay a deposit first</span>
       </label>
       <div className="form-grid">
         {form.allow_deposit && (
@@ -114,12 +123,13 @@ function DepartureForm({ initial, drivers, onSaved, onCancel }) {
         )}
         {form.allow_deposit && (
           <label className="field"><span className="field-label">Balance due (hours before leaving)</span>
-            <input className="input" type="number" min="0" max="168" value={form.balance_due_hours} onChange={set('balance_due_hours')} /></label>
+            <input className="input" type="number" min="0" max="168" value={form.balance_due_hours} onChange={set('balance_due_hours')} />
+            <span className="field-hint">0 = they pay the rest at the pickup point, before boarding.</span></label>
         )}
         <label className="field"><span className="field-label">Full refund if cancelled (hours before leaving)</span>
           <input className="input" type="number" min="0" max="336" value={form.refund_cutoff_hours} onChange={set('refund_cutoff_hours')} /></label>
       </div>
-      <label className="field"><span className="field-label">Note for students (optional)</span>
+      <label className="field"><span className="field-label">Note for travellers (optional)</span>
         <textarea className="textarea" rows={2} maxLength={1000} value={form.notes} onChange={set('notes')}
           placeholder="e.g. One bag each. Arrive 30 minutes early." /></label>
       <div className="row">
@@ -178,8 +188,8 @@ function DepartureCard({ dep, onOpen, onEdit, onChanged }) {
         {['open', 'closed'].includes(dep.status) && <button type="button" className="btn btn-sm" onClick={() => onEdit(dep)}>Edit</button>}
         {dep.status === 'open' && <button type="button" className="btn btn-sm" disabled={Boolean(busy)} onClick={() => change('closed')}>Stop bookings</button>}
         {dep.status === 'closed' && <button type="button" className="btn btn-sm" disabled={Boolean(busy)} onClick={() => change('open')}>Reopen bookings</button>}
-        {['open', 'closed'].includes(dep.status) && <button type="button" className="btn btn-sm" disabled={Boolean(busy)} onClick={() => change('departed')}>Bus has left</button>}
-        {dep.status === 'departed' && <button type="button" className="btn btn-sm" disabled={Boolean(busy)} onClick={() => change('completed')}>Bus has arrived</button>}
+        {['open', 'closed'].includes(dep.status) && <button type="button" className="btn btn-sm" disabled={Boolean(busy)} onClick={() => change('departed')}>Vehicle has left</button>}
+        {dep.status === 'departed' && <button type="button" className="btn btn-sm" disabled={Boolean(busy)} onClick={() => change('completed')}>Arrived</button>}
         {['open', 'closed'].includes(dep.status) && (confirm ? (
           <button type="button" className="btn btn-danger btn-sm" disabled={Boolean(busy)} onClick={() => change('cancelled')}>
             Yes, cancel and refund everyone
@@ -328,9 +338,9 @@ function Manifest({ id, onBack }) {
         <button type="submit" className="btn btn-primary">Check in</button>
       </form>
       <form className="card row" onSubmit={send} style={{ alignItems: 'flex-end' }}>
-        <label className="field" style={{ flex: '1 1 260px' }}><span className="field-label">Message everyone on this bus</span>
+        <label className="field" style={{ flex: '1 1 260px' }}><span className="field-label">Message everyone on this trip</span>
           <input className="input" required minLength={3} maxLength={300} value={message} onChange={(e) => setMessage(e.target.value)}
-            placeholder="e.g. The bus is at the main gate now." /></label>
+            placeholder="e.g. The car is at the pickup point now." /></label>
         <button type="submit" className="btn"><Send size={16} aria-hidden="true" /> Send</button>
       </form>
       {data && shown.length === 0 && <div className="card empty"><p className="muted">No bookings yet.</p></div>}
@@ -382,14 +392,14 @@ function Report() {
           <div className="stat-grid">
             <Stat label="Students travelling" value={report.travellers} />
             <Stat label="Boarded" value={report.boarded} />
-            <Stat label="Buses" value={report.departures} />
+            <Stat label="Departures" value={report.departures} />
             <Stat label="Agreed to be named" value={report.named_travellers} />
           </div>
           <div className="card stack">
             <h3 className="section-title">By destination</h3>
             {report.by_destination.length === 0 ? <p className="muted">No travellers in this period.</p> : (
               <dl className="rows">
-                {report.by_destination.map((r) => <div key={r.destination}><dt>{r.destination}</dt><dd>{r.travellers} students · {r.departures} bus{r.departures === 1 ? '' : 'es'}</dd></div>)}
+                {report.by_destination.map((r) => <div key={r.destination}><dt>{r.destination}</dt><dd>{r.travellers} travellers · {r.departures} departure{r.departures === 1 ? '' : 's'}</dd></div>)}
               </dl>
             )}
           </div>
@@ -439,8 +449,8 @@ export default function AdminTravelPage() {
   }, [])
 
   return (
-    <AdminShell title="Student travel"
-      description="Buses for students going home: departures, seat bookings, payments, boarding and reports for schools.">
+    <AdminShell title="Travel"
+      description="Trips out of Ekiti by car or bus: departures, seat bookings, payments, boarding and reports.">
       <div className="stack">
         <div className="filter-pills" role="group" aria-label="Travel desk">
           <button type="button" className="pill" aria-pressed={tab === 'departures'} onClick={() => { setTab('departures'); setOpenId(null) }}>Departures</button>
@@ -461,7 +471,7 @@ export default function AdminTravelPage() {
               </div>
             )}
             {list.loaded && list.rows.length === 0 && !editing && (
-              <div className="card empty"><p className="muted">No departures yet. Add the first bus when the school confirms the holiday dates.</p></div>
+              <div className="card empty"><p className="muted">No departures yet. Add the first one: route, time, driver, vehicle and price per seat.</p></div>
             )}
             {!editing && list.rows.map((dep) => (
               <DepartureCard key={dep.id} dep={dep} onOpen={setOpenId} onEdit={setEditing}
