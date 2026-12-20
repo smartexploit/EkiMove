@@ -230,8 +230,8 @@ export async function getAuthOptions() {
   }
 }
 
-export const requestPasswordReset = (identifier) =>
-  requestAuth('password-reset/request', { identifier: identifier.trim() })
+export const requestPasswordReset = (identifier, sendTo) =>
+  requestAuth('password-reset/request', { identifier: identifier.trim(), ...(sendTo ? { send_to: sendTo } : {}) })
 
 export const confirmPasswordReset = ({ identifier, code, new_password }) =>
   requestAuth('password-reset/confirm', { identifier: identifier.trim(), code: code.trim(), new_password })

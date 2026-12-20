@@ -228,6 +228,9 @@ def auth_options() -> dict:
 class ResetRequest(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     identifier: str = Field(min_length=3, max_length=254)
+    # "email": send to the account's email even when they typed their phone number
+    # (for when text messages aren't arriving).
+    send_to: Channel | None = None
 
 
 GENERIC_RESET = "If an account uses that phone number or email, we've sent it a 6-digit code."
@@ -256,6 +259,8 @@ def request_password_reset(payload: ResetRequest, request: Request, db: Session 
     options = [("email", user.email), ("sms", user.phone)]
     if not is_email(payload.identifier):
         options.reverse()
+    if payload.send_to:
+        options.sort(key=lambda option: option[0] != payload.send_to)
     for channel, destination in options:
         if destination and channel_configured(channel):
             try:

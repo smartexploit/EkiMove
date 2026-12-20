@@ -4,7 +4,9 @@ import { KeyRound, ShieldCheck } from 'lucide-react'
 import Alert from '../ui/Alert.jsx'
 import PasswordInput from '../ui/PasswordInput.jsx'
 import CodeEntry from './CodeEntry.jsx'
-import { changePassword, confirmVerifyCode, getProfile, sendVerifyCode } from '../../services/accountService.js'
+import {
+  changePassword, confirmContactChange, confirmVerifyCode, getProfile, sendVerifyCode, startContactChange,
+} from '../../services/accountService.js'
 import { signOutCompletely } from '../../services/authService.js'
 
 function NewPasswordStep({ onDone }) {
@@ -56,6 +58,71 @@ function NewPasswordStep({ onDone }) {
   )
 }
 
+/** For accounts with only a phone number when texts aren't arriving: add an
+ * email address and confirm it with a code sent there instead. */
+function AddEmailStep({ onDone, onBack }) {
+  const [email, setEmail] = useState('')
+  const [password, setPassword] = useState('')
+  const [sentTo, setSentTo] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+
+  async function send(event) {
+    event?.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      const result = await startContactChange('email', email, password)
+      if (result.code_sent) setSentTo(result.sent_to)
+      else onDone()
+    } catch (err) {
+      setError(err.message || 'Could not send the code.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="stack stack-sm">
+      <span className="instant-icon" aria-hidden="true"><ShieldCheck size={20} /></span>
+      <h2 id="gate-title" className="section-title">Confirm with an email instead</h2>
+      {!sentTo ? (
+        <form className="stack stack-sm" onSubmit={send}>
+          <p className="muted small">
+            Add an email address to your account and we’ll send the code there. You can confirm your phone
+            number later from your profile.
+          </p>
+          <div className="field">
+            <label className="field-label" htmlFor="gate-email">Email address</label>
+            <input id="gate-email" className="input" type="email" autoComplete="email" required value={email}
+              onChange={(event) => setEmail(event.target.value)} />
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="gate-password">Your EkiMove password</label>
+            <PasswordInput id="gate-password" autoComplete="current-password" required value={password}
+              onChange={(event) => setPassword(event.target.value)} />
+          </div>
+          <Alert tone="error">{error}</Alert>
+          <button type="submit" className="btn btn-primary" disabled={busy}>
+            {busy ? 'Sending…' : 'Email me a code'}
+          </button>
+        </form>
+      ) : (
+        <>
+          <p className="muted small">Check your inbox and spam folder.</p>
+          <CodeEntry id="gate-email-code" sentTo={sentTo} onSubmit={async (code) => {
+            await confirmContactChange('email', email, code)
+            onDone()
+          }} onResend={async () => setSentTo((await startContactChange('email', email, password)).sent_to)} />
+        </>
+      )}
+      <button type="button" className="btn btn-sm" disabled={busy} onClick={onBack}>
+        Back to text message
+      </button>
+    </div>
+  )
+}
+
 function ConfirmContactStep({ profile, onDone }) {
   const [channel, setChannel] = useState(profile.contact.needs_verification)
   const [sentTo, setSentTo] = useState('')
@@ -66,6 +133,10 @@ function ConfirmContactStep({ profile, onDone }) {
   const other = isSms ? 'email' : 'sms'
   const canSwitch = (other === 'sms' ? profile.phone && profile.contact.sms_available
     : profile.email && profile.contact.email_available)
+  const [addingEmail, setAddingEmail] = useState(false)
+  const canAddEmail = isSms && !profile.email && profile.contact.email_available
+
+  if (addingEmail) return <AddEmailStep onDone={onDone} onBack={() => setAddingEmail(false)} />
 
   async function send() {
     setBusy(true)
@@ -107,7 +178,12 @@ function ConfirmContactStep({ profile, onDone }) {
           setSentTo('')
           setError('')
         }}>
-          Use my {other === 'sms' ? 'phone number' : 'email'} instead
+          {other === 'email' ? 'No text? Use my email instead' : 'Use my phone number instead'}
+        </button>
+      )}
+      {canAddEmail && (
+        <button type="button" className="btn btn-sm" disabled={busy} onClick={() => setAddingEmail(true)}>
+          No text? Use an email address instead
         </button>
       )}
     </div>

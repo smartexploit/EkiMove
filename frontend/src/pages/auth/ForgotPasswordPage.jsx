@@ -51,6 +51,21 @@ export default function ForgotPasswordPage() {
     }
   }
 
+  async function askByEmail() {
+    setError('')
+    setBusy(true)
+    try {
+      await requestPasswordReset(identifier, 'email')
+      setCode('')
+      setNotice('If your account also has an email address, we’ve sent the code there. '
+        + 'Check your inbox and spam folder.')
+    } catch (err) {
+      setError(err.message || 'Could not send a code. Please try again.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function reset(event) {
     event.preventDefault()
     setError('')
@@ -145,6 +160,11 @@ export default function ForgotPasswordPage() {
           <button className="btn btn-block" type="button" disabled={busy} onClick={ask}>
             Send a new code
           </button>
+          {contact.method === 'phone' && options?.email && (
+            <button className="btn btn-block" type="button" disabled={busy} onClick={askByEmail}>
+              No text? Send it to my email instead
+            </button>
+          )}
         </form>
       )}
 

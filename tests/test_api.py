@@ -9920,3 +9920,33 @@ def test_email_only_passenger_pays_into_ekimove_account_instead_of_being_asked_f
     assert refused.status_code == 409 and "phone number" in refused.json()["detail"]
     with_phone = login(client, "08000000001", "Passenger-Test-Password-1!")
     assert client.get("/api/v1/payments/virtual-account", headers=with_phone).json()["needs_phone"] is False
+
+
+def test_password_reset_code_can_go_to_email_when_texts_dont_arrive(client, outbox):
+    """Someone who types their phone number can ask for the code by email instead."""
+    response = register(client, phone="08031112222", email="both@example.com")
+    assert response.status_code == 201, response.text
+    assert client.post("/api/v1/auth/password-reset/request", json={"identifier": "08031112222"}).status_code == 200
+    assert outbox[-1][0] == "sms"
+    age_codes(client)
+    assert client.post("/api/v1/auth/password-reset/request",
+                       json={"identifier": "08031112222", "send_to": "email"}).status_code == 200
+    assert outbox[-1][:2] == ("email", "both@example.com")
+    confirmed = client.post("/api/v1/auth/password-reset/confirm", json={
+        "identifier": "08031112222", "code": last_code(outbox), "new_password": "Brand-New-Password-9!"})
+    assert confirmed.status_code == 200, confirmed.text
+
+
+def test_phone_only_account_can_confirm_with_an_email_instead(client, outbox):
+    response = register(client, phone="08031113333")
+    assert response.status_code == 201, response.text
+    headers = {"Authorization": f"Bearer {response.json()['access_token']}"}
+    assert client.get("/api/v1/me", headers=headers).json()["contact"]["needs_verification"] == "sms"
+    started = client.post("/api/v1/me/contact/start", json={
+        "kind": "email", "value": "late@example.com", "password": "Email-Signup-Password-1!"}, headers=headers)
+    assert started.status_code == 200 and started.json()["code_sent"] is True
+    assert outbox[-1][:2] == ("email", "late@example.com")
+    done = client.post("/api/v1/me/contact/confirm", json={
+        "kind": "email", "value": "late@example.com", "code": last_code(outbox)}, headers=headers)
+    assert done.status_code == 200, done.text
+    assert client.get("/api/v1/me", headers=headers).json()["contact"]["needs_verification"] is None
