@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { goToInterswitch } from '../../utils/interswitch.js'
-import { ArrowRight, BadgeCheck, Bus, Car, Clock, Home, LocateFixed, MapPin, Share2, ShieldCheck, Star, Ticket, Users } from 'lucide-react'
+import { ArrowRight, BadgeCheck, Bus, Car, Clock, Home, MapPin, Share2, ShieldCheck, Star, Ticket, Users } from 'lucide-react'
 import AppShell from '../../layouts/AppShell.jsx'
+import PlaceField from '../../components/travel/PlaceField.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import CopyButton from '../../components/ui/CopyButton.jsx'
 import StatusBadge from '../../components/ui/StatusBadge.jsx'
@@ -12,7 +13,7 @@ import LazyMap from '../../components/map/LazyMap.jsx'
 import { whenVisible } from '../../utils/whenVisible.js'
 import { getStoredUser } from '../../services/authService.js'
 import {
-  bookSeats, cancelTicket, changeTicketPickup, getDepartures, getMyTickets, shareBusTrip, stopSharingBusTrip,
+  bookSeats, cancelTicket, changeTicketPickup, getDepartures, postQuote, getMyTickets, shareBusTrip, stopSharingBusTrip,
   startTicketCard, verifyTicketCard,
 } from '../../services/travelService.js'
 import { formatNaira } from '../../utils/format.js'
@@ -47,49 +48,26 @@ function MoneyPromise({ company, departure }) {
   )
 }
 
-/** Address, landmark and an optional GPS pin for a home pickup in Ado-Ekiti. */
-function HomePickupFields({ address, onAddress, pin, onPin }) {
-  const [state, setState] = useState(pin ? 'pinned' : 'idle')
-  function locate() {
-    if (!navigator.geolocation) {
-      setState('unavailable')
-      return
+const ADO_EKITI = { latitude: 7.6233, longitude: 5.2214 }
+
+/** Price of the private trip with home pickup and drop-off, worked out by EkiMove from the pins. */
+function useDoorQuote(departure, active, body) {
+  const [quote, setQuote] = useState({ data: null, error: '' })
+  const key = JSON.stringify(body)
+  useEffect(() => {
+    if (!active) return undefined
+    let live = true
+    const timer = window.setTimeout(() => {
+      postQuote({ departure_id: departure.id, ...JSON.parse(key) })
+        .then((data) => live && setQuote({ data, error: '' }))
+        .catch((err) => live && setQuote({ data: null, error: err.message || 'Could not work out the price.' }))
+    }, 350)
+    return () => {
+      live = false
+      window.clearTimeout(timer)
     }
-    setState('finding')
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        onPin({ latitude: position.coords.latitude, longitude: position.coords.longitude })
-        setState('pinned')
-      },
-      () => setState('denied'),
-      { enableHighAccuracy: true, timeout: 20000, maximumAge: 30000 },
-    )
-  }
-  return (
-    <div className="stack stack-sm home-pickup">
-      <label className="field">
-        <span className="field-label">Pickup address and a landmark</span>
-        <textarea className="input" rows={2} required minLength={8} maxLength={200} value={address}
-          onChange={(event) => onAddress(event.target.value)}
-          placeholder="e.g. 12 Ajilosun Street, blue gate opposite First Bank" />
-      </label>
-      <div className="row" style={{ alignItems: 'center' }}>
-        <button type="button" className="btn btn-sm" onClick={locate} disabled={state === 'finding'}>
-          <LocateFixed size={16} aria-hidden="true" /> {pin ? 'Pin my location again' : 'Use my current location'}
-        </button>
-        {pin && (
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => { onPin(null); setState('idle') }}>Remove pin</button>
-        )}
-      </div>
-      <p className="muted small" role="status">
-        {state === 'finding' && 'Finding your location…'}
-        {state === 'pinned' && pin && 'Location pinned. The driver gets directions straight to this spot.'}
-        {state === 'idle' && !pin && 'Only if you are at the pickup address now. It helps the driver find you.'}
-        {state === 'denied' && 'Location is off for EkiMove. Your address and landmark are enough; the driver will call you.'}
-        {state === 'unavailable' && 'This phone can’t share its location. Your address and landmark are enough.'}
-      </p>
-    </div>
-  )
+  }, [departure.id, active, key])
+  return active ? quote : { data: null, error: '' }
 }
 
 function BookingForm({ departure, user, company, onBooked, onClose }) {
@@ -98,6 +76,9 @@ function BookingForm({ departure, user, company, onBooked, onClose }) {
   const [pickup, setPickup] = useState('spot')
   const [address, setAddress] = useState('')
   const [pin, setPin] = useState(null)
+  const [dropoff, setDropoff] = useState('spot')
+  const [awayAddress, setAwayAddress] = useState('')
+  const [awayPin, setAwayPin] = useState(null)
   const [email, setEmail] = useState(user?.email || '')
   const [names, setNames] = useState([user?.full_name || ''])
   const [option, setOption] = useState(departure.deposit_available ? 'deposit' : 'full')
@@ -110,10 +91,20 @@ function BookingForm({ departure, user, company, onBooked, onClose }) {
   const isPrivate = trip === 'private'
   const homeOffered = isPrivate && departure.home_pickup_fee != null
   const isHome = homeOffered && pickup === 'home'
-  const fee = isHome ? Number(departure.home_pickup_fee) : 0
-  const total = (isPrivate ? Number(departure.private_price) : Number(departure.price_per_seat) * seats) + fee
-  const deposit = (isPrivate ? Number(departure.private_deposit) : Number(departure.deposit_per_seat) * seats)
-    + Math.round(fee * departure.deposit_percent) / 100
+  const awayOffered = isPrivate && departure.home_dropoff_fee != null
+  const isAway = awayOffered && dropoff === 'home'
+  const needsQuote = isHome || isAway
+  const pinsReady = (!isHome || Boolean(pin)) && (!isAway || Boolean(awayPin))
+  const quote = useDoorQuote(departure, needsQuote && pinsReady, {
+    trip_type: 'private', seats, pickup_mode: isHome ? 'home' : 'spot', dropoff_mode: isAway ? 'home' : 'spot',
+    pickup_latitude: pin?.latitude ?? null, pickup_longitude: pin?.longitude ?? null,
+    dropoff_latitude: awayPin?.latitude ?? null, dropoff_longitude: awayPin?.longitude ?? null,
+  })
+  const priced = !needsQuote || Boolean(quote.data)
+  const total = quote.data ? Number(quote.data.total)
+    : (isPrivate ? Number(departure.private_price) : Number(departure.price_per_seat) * seats)
+  const deposit = quote.data ? Number(quote.data.deposit)
+    : (isPrivate ? Number(departure.private_deposit) : Number(departure.deposit_per_seat) * seats)
   const maxSeats = Math.min(MAX_SEATS, isPrivate ? departure.seats_total : departure.seats_left)
 
   function changeTrip(next) {
@@ -140,6 +131,11 @@ function BookingForm({ departure, user, company, onBooked, onClose }) {
         pickup_mode: isHome ? 'home' : 'spot',
         ...(isHome ? {
           pickup_address: address.trim(), pickup_latitude: pin?.latitude ?? null, pickup_longitude: pin?.longitude ?? null,
+        } : {}),
+        dropoff_mode: isAway ? 'home' : 'spot',
+        ...(isAway ? {
+          dropoff_address: awayAddress.trim(), dropoff_latitude: awayPin?.latitude ?? null,
+          dropoff_longitude: awayPin?.longitude ?? null,
         } : {}),
       })
       onBooked(data.booking)
@@ -194,13 +190,66 @@ function BookingForm({ departure, user, company, onBooked, onClose }) {
           <label className="choice">
             <input type="radio" name={`pickup-${departure.id}`} checked={isHome} onChange={() => setPickup('home')} />
             <span className="choice-body">
-              <span className="choice-title">At my place in Ado-Ekiti: <span style={{ whiteSpace: 'nowrap' }}>+{naira(departure.home_pickup_fee)}</span></span>
-              <span className="choice-sub">The driver comes to your door. You get a message when they’re on the way.</span>
+              <span className="choice-title">From my address: <span style={{ whiteSpace: 'nowrap' }}>from +{naira(departure.home_pickup_fee)}</span></span>
+              <span className="choice-sub">
+                {naira(departure.home_pickup_fee)} in Ado-Ekiti.
+                {departure.home_pickup_per_km
+                  ? ` Outside Ado-Ekiti, plus ${naira(departure.home_pickup_per_km)} per km (up to about ${departure.home_pickup_max_km} km).`
+                  : ' Ado-Ekiti only.'}
+                {' '}The driver comes to your door and messages you when they’re on the way.
+              </span>
             </span>
           </label>
         </fieldset>
       )}
-      {isHome && <HomePickupFields address={address} onAddress={setAddress} pin={pin} onPin={setPin} />}
+      {isHome && (
+        <PlaceField label="Pickup address and a landmark" placeholder="e.g. 12 Ajilosun Street, blue gate opposite First Bank"
+          address={address} onAddress={setAddress} pin={pin} onPin={setPin} center={ADO_EKITI} end="pickup" allowHere
+          departureId={departure.id} />
+      )}
+      {awayOffered && (
+        <fieldset className="choice-list">
+          <legend className="choice-legend">Where should the car drop you?</legend>
+          <label className="choice">
+            <input type="radio" name={`dropoff-${departure.id}`} checked={!isAway} onChange={() => setDropoff('spot')} />
+            <span className="choice-body">
+              <span className="choice-title">At the drop-off point: free</span>
+              <span className="choice-sub">{departure.drop_off || departure.destination}.</span>
+            </span>
+          </label>
+          <label className="choice">
+            <input type="radio" name={`dropoff-${departure.id}`} checked={isAway} onChange={() => setDropoff('home')} />
+            <span className="choice-body">
+              <span className="choice-title">At my address in {departure.destination}: <span style={{ whiteSpace: 'nowrap' }}>from +{naira(departure.home_dropoff_fee)}</span></span>
+              <span className="choice-sub">
+                {naira(departure.home_dropoff_fee)} near {departure.drop_off || departure.destination}
+                {departure.home_dropoff_per_km ? `, plus ${naira(departure.home_dropoff_per_km)} per km after 5 km` : ''},
+                up to about {departure.home_dropoff_max_km} km.
+              </span>
+            </span>
+          </label>
+        </fieldset>
+      )}
+      {isAway && (
+        <PlaceField label={`Drop-off address in ${departure.destination} and a landmark`}
+          placeholder="e.g. 5 Allen Avenue, Ikeja, beside the bank" address={awayAddress} onAddress={setAwayAddress}
+          pin={awayPin} onPin={setAwayPin} end="dropoff" departureId={departure.id}
+          center={{ latitude: departure.drop_off_latitude, longitude: departure.drop_off_longitude }} />
+      )}
+      {needsQuote && (
+        <div className="door-quote" role="status">
+          {!pinsReady && <p className="muted small">Pin {isHome && !pin ? 'your pickup' : 'your drop-off'} on the map to see the price.</p>}
+          {pinsReady && quote.error && <Alert tone="error">{quote.error}</Alert>}
+          {quote.data && (
+            <dl className="quote-lines">
+              <div><dt>Private car</dt><dd>{naira(quote.data.base)}</dd></div>
+              {isHome && <div><dt>Home pickup{quote.data.pickup_extra_km ? ` (+${Math.round(quote.data.pickup_extra_km)} km)` : ''}</dt><dd>{naira(quote.data.pickup_fee)}</dd></div>}
+              {isAway && <div><dt>Home drop-off{quote.data.dropoff_extra_km ? ` (+${Math.round(quote.data.dropoff_extra_km)} km)` : ''}</dt><dd>{naira(quote.data.dropoff_fee)}</dd></div>}
+              <div className="quote-total"><dt>Total</dt><dd>{naira(quote.data.total)}</dd></div>
+            </dl>
+          )}
+        </div>
+      )}
       <label className="field">
         <span className="field-label">{isPrivate ? 'How many people are travelling?' : 'Seats'}</span>
         <select className="select" value={seats} onChange={(event) => changeSeats(event.target.value)}>
@@ -272,7 +321,7 @@ function BookingForm({ departure, user, company, onBooked, onClose }) {
         can’t be refunded if you cancel.
       </p>
       <div className="row">
-        <button type="submit" className="btn btn-primary" disabled={busy}>
+        <button type="submit" className="btn btn-primary" disabled={busy || !priced}>
           {busy ? 'Booking…' : isPrivate ? 'Book the whole car' : `Book ${seats} seat${seats > 1 ? 's' : ''}`}
         </button>
         <button type="button" className="btn btn-ghost" onClick={onClose}>Close</button>
@@ -585,12 +634,13 @@ function ChangePickup({ ticket, onChanged }) {
   return (
     <form className="stack stack-sm" onSubmit={save}>
       <Alert tone="error">{error}</Alert>
-      <HomePickupFields address={address} onAddress={setAddress} pin={pin} onPin={setPin} />
+      <PlaceField label="Pickup address and a landmark" placeholder="e.g. 12 Ajilosun Street, blue gate opposite First Bank"
+        address={address} onAddress={setAddress} pin={pin} onPin={setPin} center={ADO_EKITI} end="pickup" allowHere />
       <div className="row">
         <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>{busy ? 'Saving…' : 'Save address'}</button>
         <button type="button" className="btn btn-ghost btn-sm" onClick={() => setOpen(false)}>Cancel</button>
       </div>
-      <p className="muted small">You can change it until 2 hours before departure.</p>
+      <p className="muted small">You can change it until 2 hours before departure, if the price stays the same.</p>
     </form>
   )
 }
@@ -640,6 +690,9 @@ function TicketCard({ ticket, payment, onChanged }) {
           <div><dt><MapPin size={15} aria-hidden="true" /> Pickup</dt><dd>{dep.pickup_spot}</dd></div>
         )}
         <div><dt><Users size={15} aria-hidden="true" /> {ticket.seats > 1 ? 'Travellers' : 'Traveller'}</dt><dd>{ticket.traveller_names.join(', ')}</dd></div>
+        {ticket.dropoff_mode === 'home' && (
+          <div><dt><Home size={15} aria-hidden="true" /> Home drop-off</dt><dd>{ticket.dropoff_address}</dd></div>
+        )}
         {ticket.trip_type === 'private' && (
           <div><dt><Car size={15} aria-hidden="true" /> Trip</dt><dd>Private car, just your group</dd></div>
         )}

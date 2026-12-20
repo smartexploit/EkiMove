@@ -998,6 +998,16 @@ class TravelDeparture(Base):
     sell_seats: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)
     # Private trips only: extra fee to collect the passenger at home in town. None = pickup point only.
     home_pickup_fee: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    # Pickups outside Ado-Ekiti: extra per road km beyond the town, up to a limit. None = Ado-Ekiti only.
+    home_pickup_per_km: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    home_pickup_max_km: Mapped[int] = mapped_column(Integer, default=40, server_default="40", nullable=False)
+    # Where the regular drop-off point is, so a home drop-off can be priced by distance from it.
+    drop_off_latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    drop_off_longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Private trips only: take the group to their address at the destination. None = drop-off point only.
+    home_dropoff_fee: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    home_dropoff_per_km: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    home_dropoff_max_km: Mapped[int] = mapped_column(Integer, default=30, server_default="30", nullable=False)
     allow_deposit: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     deposit_percent: Mapped[int] = mapped_column(Integer, default=50, nullable=False)
     balance_due_hours: Mapped[int] = mapped_column(Integer, default=24, nullable=False)
@@ -1025,6 +1035,8 @@ class TravelBooking(Base):
         CheckConstraint("trip_type IN ('shared', 'private')", name="ck_travel_bookings_trip_type"),
         CheckConstraint("pickup_mode IN ('spot', 'home')", name="ck_travel_bookings_pickup_mode"),
         CheckConstraint("pickup_fee >= 0", name="ck_travel_bookings_pickup_fee"),
+        CheckConstraint("dropoff_mode IN ('spot', 'home')", name="ck_travel_bookings_dropoff_mode"),
+        CheckConstraint("dropoff_fee >= 0", name="ck_travel_bookings_dropoff_fee"),
         CheckConstraint("seats BETWEEN 1 AND 10", name="ck_travel_bookings_seats"),
         CheckConstraint("amount_paid >= 0", name="ck_travel_bookings_paid"),
     )
@@ -1044,6 +1056,13 @@ class TravelBooking(Base):
     pickup_fee: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"), server_default="0",
                                                 nullable=False)
     driver_on_way_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # "spot": the departure's drop-off point. "home": a private trip goes on to this address.
+    dropoff_mode: Mapped[str] = mapped_column(String(8), default="spot", server_default="spot", nullable=False)
+    dropoff_address: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    dropoff_latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    dropoff_longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    dropoff_fee: Mapped[Decimal] = mapped_column(Numeric(12, 2), default=Decimal("0.00"), server_default="0",
+                                                 nullable=False)
     traveller_names: Mapped[list] = mapped_column(JSON, default=list)
     payment_option: Mapped[str] = mapped_column(String(8), default="full", nullable=False)
     amount_total: Mapped[Decimal] = mapped_column(Numeric(12, 2))

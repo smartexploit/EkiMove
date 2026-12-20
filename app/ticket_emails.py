@@ -83,7 +83,9 @@ def _lines_and_rows(db: Session, booking: TravelBooking, dep: TravelDeparture, k
         ("Ticket code", booking.ticket_code),
         (("From", f"{dep.origin}. Home pickup at {booking.pickup_address}")
          if booking.pickup_mode == "home" else ("From", f"{dep.origin} (pickup: {dep.pickup_spot})")),
-        ("To", dep.destination + (f" (drop-off: {dep.drop_off})" if dep.drop_off else "")),
+        (("To", f"{dep.destination}. Home drop-off at {booking.dropoff_address}")
+         if booking.dropoff_mode == "home" else
+         ("To", dep.destination + (f" (drop-off: {dep.drop_off})" if dep.drop_off else ""))),
         ("Departure", _when(dep.departs_at)),
         ("Travellers", ", ".join(booking.traveller_names or [])),
         (("Trip", f"Private car (whole car booked for {booking.seats})")

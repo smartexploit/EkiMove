@@ -9430,9 +9430,10 @@ def test_a_private_car_can_collect_the_group_at_home_in_ado_ekiti(client, sent_e
 
     # The passenger can fix the address before the driver sets off.
     moved = client.put(f"/api/v1/travel/bookings/{ticket['id']}/pickup", headers=student,
-                       json={"pickup_address": "4 Okeyinmi Road, by the mosque"})
+                       json={"pickup_address": "4 Okeyinmi Road, by the mosque", "pickup_latitude": 7.6201,
+                             "pickup_longitude": 5.2150})
     assert moved.status_code == 200 and moved.json()["pickup_address"] == "4 Okeyinmi Road, by the mosque"
-    assert moved.json()["pickup_map_url"] is None
+    assert moved.json()["pickup_map_url"].endswith("destination=7.620100,5.215000")
 
     paid = client.post(f"/api/v1/admin/travel/bookings/{ticket['id']}/payments", headers=admin,
                        json={"amount": "57500", "method": "cash"})
@@ -9451,7 +9452,8 @@ def test_a_private_car_can_collect_the_group_at_home_in_ado_ekiti(client, sent_e
     assert mine["driver_on_way_at"] and mine["bus_location"]["latitude"] == 7.62
     assert mine["can_change_pickup"] is False
     assert client.put(f"/api/v1/travel/bookings/{ticket['id']}/pickup", headers=student,
-                      json={"pickup_address": "Somewhere else entirely"}).status_code == 409
+                      json={"pickup_address": "Somewhere else entirely", "pickup_latitude": 7.62,
+                            "pickup_longitude": 5.22}).status_code == 409
 
     # The pickup fee goes to the driver in full; commission is only on the car price.
     client.post(f"/api/v1/driver/travel/{dep['id']}/check-in", json={"code": ticket["ticket_code"]}, headers=driver)
@@ -9566,6 +9568,66 @@ def test_a_car_can_be_sold_as_a_private_trip_only(client):
     bus = client.post("/api/v1/admin/travel/departures", headers=admin,
                       json={**base, "vehicle_id": bus_id, "seats_total": 14, "sell_seats": False})
     assert bus.status_code == 422
+
+
+def test_private_cars_price_pickups_outside_ado_ekiti_and_home_drop_offs_by_distance(client, sent_emails):
+    admin = login(client, *ADMIN_LOGIN)
+    car_id = _travel_vehicle(client, "car", "EKT-DTD-01", 4)
+    base = {"origin": "Ado-Ekiti", "pickup_spot": "Fajuyi Park", "destination": "Lagos", "drop_off": "Ojota",
+            "seats_total": 4, "price_per_seat": "18000", "private_price": "66000", "deposit_percent": 30,
+            "departs_at": "2099-12-21T06:30", "driver_id": _driver_id(client), "vehicle_id": car_id,
+            "home_pickup_fee": "1500", "home_pickup_per_km": "250", "home_pickup_max_km": 40,
+            "home_dropoff_fee": "3000", "home_dropoff_per_km": "400", "home_dropoff_max_km": 30}
+    unpinned = client.post("/api/v1/admin/travel/departures", headers=admin, json=base)
+    assert unpinned.status_code == 422 and "Pin the drop-off point" in unpinned.json()["detail"]
+    dep = client.post("/api/v1/admin/travel/departures", headers=admin,
+                      json={**base, "drop_off_latitude": 6.5870, "drop_off_longitude": 3.3830}).json()
+    listed = _listed(client, dep["id"])
+    assert listed["home_dropoff_fee"] == "3000.00" and listed["home_pickup_per_km"] == "250.00"
+
+    student = login(client, *PASSENGER_LOGIN)
+    ikere = {"pickup_mode": "home", "pickup_address": "Ikere road, by the filling station",
+             "pickup_latitude": 7.4990, "pickup_longitude": 5.2300}
+    ikeja = {"dropoff_mode": "home", "dropoff_address": "Allen Avenue, Ikeja, by the bank",
+             "dropoff_latitude": 6.5960, "dropoff_longitude": 3.3650}
+    quote = client.post("/api/v1/travel/quote", headers=student,
+                        json={"departure_id": dep["id"], "trip_type": "private", **ikere, **ikeja})
+    assert quote.status_code == 200, quote.text
+    q = quote.json()
+    # Ikere is ~13.8 km straight from Ado: still the town fee. Ikeja is ~3.8 km road from Ojota: base fee.
+    assert q["pickup_fee"] == "1500.00" and q["dropoff_fee"] == "3000.00" and q["total"] == "70500.00"
+
+    # Further out: Ijero (~27 km straight) costs extra per km; Ikorodu (~19 km road) is extra too.
+    igede = {**ikere, "pickup_latitude": 7.8130, "pickup_longitude": 5.0680}
+    ikorodu = {**ikeja, "dropoff_latitude": 6.6194, "dropoff_longitude": 3.5105}
+    q2 = client.post("/api/v1/travel/quote", headers=student,
+                     json={"departure_id": dep["id"], "trip_type": "private", **igede, **ikorodu}).json()
+    assert Decimal(q2["pickup_fee"]) > Decimal("1500") and Decimal(q2["dropoff_fee"]) > Decimal("3000")
+    assert Decimal(q2["total"]) == Decimal("66000") + Decimal(q2["pickup_fee"]) + Decimal(q2["dropoff_fee"])
+    assert Decimal(q2["pickup_fee"]) % 100 == 0 and Decimal(q2["dropoff_fee"]) % 100 == 0
+
+    # Too far: Ibadan is not a Lagos home drop-off.
+    too_far = client.post("/api/v1/travel/quote", headers=student, json={
+        "departure_id": dep["id"], "trip_type": "private", **ikeja, "dropoff_latitude": 7.38, "dropoff_longitude": 3.94})
+    assert too_far.status_code == 422 and "up to about 30 km" in too_far.json()["detail"]
+    # A shared seat can't have a home drop-off, and a home drop-off needs a pin.
+    assert _book(client, student, dep["id"], **ikeja).status_code == 409
+    no_pin = _book(client, student, dep["id"], trip_type="private", dropoff_mode="home",
+                   dropoff_address="Allen Avenue, Ikeja, by the bank")
+    assert no_pin.status_code == 422 and "Pin your drop-off" in no_pin.json()["detail"]
+
+    booked = _book(client, student, dep["id"], seats=2, trip_type="private", names=["Ada Obi", "Tolu Obi"],
+                   email="ada@example.com", **igede, **ikorodu)
+    assert booked.status_code == 201, booked.text
+    ticket = booked.json()["booking"]
+    assert ticket["amount_total"] == q2["total"] and ticket["dropoff_mode"] == "home"
+    assert ticket["dropoff_map_url"].endswith("destination=6.619400,3.510500")
+    assert "Home drop-off at Allen Avenue" in sent_emails[-1]["text"]
+    # Prices are fixed once the car is booked.
+    changed = client.put(f"/api/v1/admin/travel/departures/{dep['id']}", headers=admin,
+                         json={**base, "drop_off_latitude": 6.5870, "drop_off_longitude": 3.3830,
+                               "home_dropoff_per_km": "500"})
+    assert changed.status_code == 409
 
 
 def test_each_booking_emails_a_ticket_and_payment_sends_a_confirmation(client, paystack, sent_emails):

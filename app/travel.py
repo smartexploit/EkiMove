@@ -112,7 +112,9 @@ def deposit_available(dep: TravelDeparture, now: datetime | None = None) -> bool
     return bool(dep.allow_deposit and dep.deposit_percent < 100 and (now or _now()) < balance_deadline(dep))
 
 
-HOME_PICKUP_RADIUS_KM = 15  # home pickup is for addresses in and around Ado-Ekiti only
+HOME_PICKUP_RADIUS_KM = 15  # within this distance of Ado-Ekiti's centre, home pickup is the base fee
+DROPOFF_FREE_KM = 5          # a home drop-off within this road distance of the drop-off point is the base fee
+ROAD_FACTOR = Decimal("1.3")  # straight-line distance to an estimate of the road distance
 PICKUP_CHANGE_CUTOFF = timedelta(hours=2)  # the home address can change until this long before departure
 
 
@@ -180,6 +182,50 @@ def car_taken_by(db: Session, dep: TravelDeparture) -> TravelDeparture | None:
         if other.status == "departed" or _has_booking(db, other.id):
             return other
     return None
+
+
+def _km_between(a: tuple, b: tuple) -> float:
+    from app.geocode import _km  # avoid an import cycle
+    return _km(a[0], a[1], b[0], b[1])
+
+
+def _round_up_100(amount: Decimal) -> Decimal:
+    return _money((amount / 100).to_integral_value(rounding="ROUND_CEILING") * 100)
+
+
+def home_pickup_price(dep: TravelDeparture, lat: float, lng: float) -> tuple[Decimal, float]:
+    """The pickup fee for a pin, and the extra road km charged. Raises if the pin is too far."""
+    straight = _km_from_ado(lat, lng)
+    if straight <= HOME_PICKUP_RADIUS_KM:
+        return _money(dep.home_pickup_fee), 0.0
+    road = Decimal(str(straight)) * ROAD_FACTOR
+    if dep.home_pickup_per_km is None:
+        raise HTTPException(status_code=422, detail="Home pickup on this trip is only within Ado-Ekiti. "
+                                                    f"Meet the car at {dep.pickup_spot}.")
+    if road > dep.home_pickup_max_km:
+        raise HTTPException(status_code=422, detail=f"Home pickup goes up to about {dep.home_pickup_max_km} km "
+                                                    f"from Ado-Ekiti. Meet the car at {dep.pickup_spot}, or call "
+                                                    "EkiMove to arrange it.")
+    extra = road - Decimal(HOME_PICKUP_RADIUS_KM) * ROAD_FACTOR
+    fee = _round_up_100(_money(dep.home_pickup_fee) + extra * _money(dep.home_pickup_per_km))
+    return fee, round(float(extra), 1)
+
+
+def home_dropoff_price(dep: TravelDeparture, lat: float, lng: float) -> tuple[Decimal, float]:
+    """The drop-off fee for a pin at the destination, and the extra road km charged."""
+    road = Decimal(str(_km_between((dep.drop_off_latitude, dep.drop_off_longitude), (lat, lng)))) * ROAD_FACTOR
+    if road > dep.home_dropoff_max_km:
+        raise HTTPException(status_code=422, detail=f"Home drop-off goes up to about {dep.home_dropoff_max_km} km "
+                                                    f"from {dep.drop_off or dep.destination}. Check your pin, or "
+                                                    "call EkiMove to arrange it.")
+    extra = max(Decimal("0"), road - DROPOFF_FREE_KM)
+    fee = _money(dep.home_dropoff_fee) + extra * _money(dep.home_dropoff_per_km or 0)
+    return _round_up_100(fee), round(float(extra), 1)
+
+
+def dropoff_offered(dep: TravelDeparture) -> bool:
+    return (dep.home_dropoff_fee is not None and dep.drop_off_latitude is not None
+            and dep.drop_off_longitude is not None)
 
 
 def deposit_per_seat(dep: TravelDeparture) -> Decimal:
@@ -387,6 +433,15 @@ def departure_view(db: Session, dep: TravelDeparture, now: datetime | None = Non
         "paused": not (shared_on or private_on),
         "home_pickup_fee": (str(_money(dep.home_pickup_fee))
                             if private_ok and dep.home_pickup_fee is not None else None),
+        "home_pickup_per_km": (str(_money(dep.home_pickup_per_km))
+                               if private_ok and dep.home_pickup_fee is not None and dep.home_pickup_per_km is not None
+                               else None),
+        "home_pickup_max_km": dep.home_pickup_max_km,
+        "drop_off_latitude": dep.drop_off_latitude, "drop_off_longitude": dep.drop_off_longitude,
+        "home_dropoff_fee": str(_money(dep.home_dropoff_fee)) if private_ok and dropoff_offered(dep) else None,
+        "home_dropoff_per_km": (str(_money(dep.home_dropoff_per_km))
+                                if private_ok and dropoff_offered(dep) and dep.home_dropoff_per_km is not None else None),
+        "home_dropoff_max_km": dep.home_dropoff_max_km,
         "operator_name": dep.operator_name, "notes": dep.notes, "status": dep.status,
         "driver": _driver_preview(db, dep),
     }
@@ -402,6 +457,13 @@ def pickup_view(booking: TravelBooking) -> dict:
         "pickup_map_url": maps_link(booking.pickup_latitude, booking.pickup_longitude) if home else None,
         "pickup_fee": str(_money(booking.pickup_fee)),
         "driver_on_way_at": _iso(booking.driver_on_way_at),
+        "dropoff_mode": booking.dropoff_mode,
+        "dropoff_address": booking.dropoff_address if booking.dropoff_mode == "home" else None,
+        "dropoff_latitude": booking.dropoff_latitude if booking.dropoff_mode == "home" else None,
+        "dropoff_longitude": booking.dropoff_longitude if booking.dropoff_mode == "home" else None,
+        "dropoff_map_url": (maps_link(booking.dropoff_latitude, booking.dropoff_longitude)
+                            if booking.dropoff_mode == "home" else None),
+        "dropoff_fee": str(_money(booking.dropoff_fee)),
     }
 
 
@@ -502,6 +564,11 @@ class BookingIn(BaseModel):
     pickup_address: str | None = Field(default=None, max_length=200)
     pickup_latitude: float | None = Field(default=None, ge=-90, le=90)
     pickup_longitude: float | None = Field(default=None, ge=-180, le=180)
+    # Private trips only: "home" takes the group on to this address at the destination.
+    dropoff_mode: Literal["spot", "home"] = "spot"
+    dropoff_address: str | None = Field(default=None, max_length=200)
+    dropoff_latitude: float | None = Field(default=None, ge=-90, le=90)
+    dropoff_longitude: float | None = Field(default=None, ge=-180, le=180)
 
     @field_validator("traveller_names")
     @classmethod
@@ -557,9 +624,9 @@ def book_seats(payload: BookingIn, current_user: User = Depends(get_current_user
             raise HTTPException(status_code=409, detail=f"This car takes {dep.seats_total} passengers at most.")
         total = _money(dep.private_price)
         deposit = private_deposit(dep)
-    elif payload.pickup_mode == "home":
-        raise HTTPException(status_code=409, detail="Home pickup is only for private cars. Shared trips leave "
-                                                    "from the pickup point.")
+    elif payload.pickup_mode == "home" or payload.dropoff_mode == "home":
+        raise HTTPException(status_code=409, detail="Home pickup and drop-off are only for private cars. Shared "
+                                                    "trips use the pickup and drop-off points.")
     else:
         if payload.seats > left:
             raise HTTPException(status_code=409, detail=(
@@ -567,16 +634,12 @@ def book_seats(payload: BookingIn, current_user: User = Depends(get_current_user
                 if left > 0 else "This departure is full. Choose another one."))
         total = _money(Decimal(dep.price_per_seat) * payload.seats)
         deposit = _money(deposit_per_seat(dep) * payload.seats)
-    pickup_fee = Decimal("0.00")
-    home = None
-    if payload.pickup_mode == "home":
-        if dep.home_pickup_fee is None:
-            raise HTTPException(status_code=409, detail="Home pickup isn't offered on this departure. "
-                                                        f"Meet the car at {dep.pickup_spot}.")
-        home = _clean_home_pickup(payload.pickup_address, payload.pickup_latitude, payload.pickup_longitude)
-        pickup_fee = _money(dep.home_pickup_fee)
-        total = _money(total + pickup_fee)
-        deposit = _money(deposit + pickup_fee * dep.deposit_percent / 100)
+    door = door_to_door(dep, payload)
+    home, away = door["pickup"], door["dropoff"]
+    pickup_fee, dropoff_fee = door["pickup_fee"], door["dropoff_fee"]
+    extras = pickup_fee + dropoff_fee
+    total = _money(total + extras)
+    deposit = _money(deposit + extras * dep.deposit_percent / 100)
     booking = TravelBooking(
         departure_id=dep.id, user_id=current_user.id, ticket_code=_new_code(db), seats=payload.seats,
         trip_type=payload.trip_type,
@@ -589,6 +652,9 @@ def book_seats(payload: BookingIn, current_user: User = Depends(get_current_user
         pickup_mode=payload.pickup_mode, pickup_fee=pickup_fee,
         pickup_address=home[0] if home else None,
         pickup_latitude=home[1] if home else None, pickup_longitude=home[2] if home else None,
+        dropoff_mode=payload.dropoff_mode, dropoff_fee=dropoff_fee,
+        dropoff_address=away[0] if away else None,
+        dropoff_latitude=away[1] if away else None, dropoff_longitude=away[2] if away else None,
     )
     if total == 0:
         booking.status = "paid"
@@ -603,17 +669,104 @@ def book_seats(payload: BookingIn, current_user: User = Depends(get_current_user
     return {"booking": booking_view(db, booking, dep), "payment": _payment_options()}
 
 
-def _clean_home_pickup(address: str | None, lat: float | None, lng: float | None) -> tuple:
+def _clean_place(address: str | None, lat: float | None, lng: float | None, what: str) -> tuple:
     clean = clean_pickup_address(address)
     if clean is None or len(clean) < 8:
-        raise HTTPException(status_code=422, detail="Give your pickup address and a landmark, so the driver "
-                                                    "can find you.")
-    if (lat is None) != (lng is None):
-        raise HTTPException(status_code=422, detail="Pin your location again.")
-    if lat is not None and _km_from_ado(lat, lng) > HOME_PICKUP_RADIUS_KM:
-        raise HTTPException(status_code=422, detail="Home pickup is only within Ado-Ekiti. Check the pin on "
-                                                    "your location, or meet the car at the pickup point.")
+        raise HTTPException(status_code=422, detail=f"Give your {what} address and a landmark, so the driver "
+                                                    "can find it.")
+    if lat is None or lng is None:
+        raise HTTPException(status_code=422, detail=f"Pin your {what} on the map, so we can work out the price "
+                                                    "and the driver gets directions.")
     return clean, lat, lng
+
+
+def door_to_door(dep: TravelDeparture, payload) -> dict:
+    """Validate and price a private trip's home pickup and home drop-off."""
+    out = {"pickup": None, "dropoff": None, "pickup_fee": Decimal("0.00"), "dropoff_fee": Decimal("0.00"),
+           "pickup_extra_km": 0.0, "dropoff_extra_km": 0.0}
+    if payload.pickup_mode == "home":
+        if dep.home_pickup_fee is None:
+            raise HTTPException(status_code=409, detail="Home pickup isn't offered on this departure. "
+                                                        f"Meet the car at {dep.pickup_spot}.")
+        out["pickup"] = _clean_place(payload.pickup_address, payload.pickup_latitude, payload.pickup_longitude,
+                                     "pickup")
+        out["pickup_fee"], out["pickup_extra_km"] = home_pickup_price(dep, out["pickup"][1], out["pickup"][2])
+    if payload.dropoff_mode == "home":
+        if not dropoff_offered(dep):
+            raise HTTPException(status_code=409, detail="Home drop-off isn't offered on this departure. "
+                                                        f"The car stops at {dep.drop_off or dep.destination}.")
+        out["dropoff"] = _clean_place(payload.dropoff_address, payload.dropoff_latitude, payload.dropoff_longitude,
+                                      "drop-off")
+        out["dropoff_fee"], out["dropoff_extra_km"] = home_dropoff_price(dep, out["dropoff"][1], out["dropoff"][2])
+    return out
+
+
+class QuoteIn(BaseModel):
+    model_config = ConfigDict(extra="ignore")
+    departure_id: int
+    seats: int = Field(default=1, ge=1, le=MAX_SEATS_PER_BOOKING)
+    trip_type: Literal["shared", "private"] = "private"
+    pickup_mode: Literal["spot", "home"] = "spot"
+    pickup_address: str | None = Field(default=None, max_length=200)
+    pickup_latitude: float | None = Field(default=None, ge=-90, le=90)
+    pickup_longitude: float | None = Field(default=None, ge=-180, le=180)
+    dropoff_mode: Literal["spot", "home"] = "spot"
+    dropoff_address: str | None = Field(default=None, max_length=200)
+    dropoff_latitude: float | None = Field(default=None, ge=-90, le=90)
+    dropoff_longitude: float | None = Field(default=None, ge=-180, le=180)
+
+
+@router.post("/travel/quote")
+def quote_trip(payload: QuoteIn, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    """The price of a trip with home pickup or drop-off, before booking."""
+    dep = db.get(TravelDeparture, payload.departure_id)
+    if dep is None:
+        raise HTTPException(status_code=404, detail="Departure not found.")
+    if payload.trip_type == "private":
+        if dep.private_price is None:
+            raise HTTPException(status_code=409, detail="This trip can only be booked by the seat.")
+        base, base_deposit = _money(dep.private_price), private_deposit(dep)
+    else:
+        if payload.pickup_mode == "home" or payload.dropoff_mode == "home":
+            raise HTTPException(status_code=409, detail="Home pickup and drop-off are only for private cars.")
+        base = _money(Decimal(dep.price_per_seat) * payload.seats)
+        base_deposit = _money(deposit_per_seat(dep) * payload.seats)
+    # A pin is enough for a price; the address itself is checked when booking.
+    for end in ("pickup", "dropoff"):
+        if getattr(payload, f"{end}_mode") == "home" and not clean_pickup_address(getattr(payload, f"{end}_address")):
+            setattr(payload, f"{end}_address", "Address to follow")
+    door = door_to_door(dep, payload)
+    extras = door["pickup_fee"] + door["dropoff_fee"]
+    return {
+        "base": str(base), "pickup_fee": str(door["pickup_fee"]), "dropoff_fee": str(door["dropoff_fee"]),
+        "pickup_extra_km": door["pickup_extra_km"], "dropoff_extra_km": door["dropoff_extra_km"],
+        "total": str(_money(base + extras)),
+        "deposit": str(_money(base_deposit + extras * dep.deposit_percent / 100)),
+    }
+
+
+@router.get("/travel/places")
+def search_places(q: str = Query(min_length=3, max_length=120), departure_id: int | None = None,
+                  end: Literal["pickup", "dropoff", "anywhere"] = "pickup",
+                  current_user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    """Find an address: around Ado-Ekiti for a pickup, around the drop-off point for a drop-off,
+    or anywhere in Nigeria (staff pinning a drop-off point)."""
+    from app import geocode
+    from app.rate_limit import enforce as enforce_rate_limit
+    enforce_rate_limit("travel-places", f"user:{current_user.id}", 40, 600,
+                       "Too many searches. Drop a pin on the map instead.")
+    if not settings.geocoding_enabled:
+        return {"results": []}
+    center, radius = geocode.ADO_EKITI_CENTER, 45
+    if end == "dropoff":
+        dep = db.get(TravelDeparture, departure_id) if departure_id else None
+        if dep is None or dep.drop_off_latitude is None:
+            raise HTTPException(status_code=404, detail="Departure not found.")
+        center, radius = (dep.drop_off_latitude, dep.drop_off_longitude), dep.home_dropoff_max_km + 10
+    elif end == "anywhere":
+        radius = None
+    return {"results": geocode.search(q, center, radius)}
+
 
 
 class PickupChangeIn(BaseModel):
@@ -635,7 +788,12 @@ def change_pickup(booking_id: int, payload: PickupChangeIn, current_user: User =
     if not can_change_pickup(dep, booking):
         raise HTTPException(status_code=409, detail="The pickup address can't change now. Call your driver "
                                                     "or EkiMove support.")
-    address, lat, lng = _clean_home_pickup(payload.pickup_address, payload.pickup_latitude, payload.pickup_longitude)
+    address, lat, lng = _clean_place(payload.pickup_address, payload.pickup_latitude, payload.pickup_longitude,
+                                     "pickup")
+    new_fee, _extra = home_pickup_price(dep, lat, lng)
+    if new_fee != _money(booking.pickup_fee):
+        raise HTTPException(status_code=409, detail="That address changes the pickup price. Call EkiMove support "
+                                                    "to move your pickup.")
     booking.pickup_address, booking.pickup_latitude, booking.pickup_longitude = address, lat, lng
     _audit(db, current_user.id, "travel.pickup_changed", "travel_booking", booking.id, "Home pickup address changed.")
     if dep.driver_id is not None and booking.status in CONFIRMED:
@@ -799,6 +957,13 @@ class DepartureIn(BaseModel):
     sell_seats: bool = True
     # Private trips only: extra fee to collect the group at home in Ado-Ekiti. Leave empty for no home pickup.
     home_pickup_fee: Decimal | None = Field(default=None, ge=0, le=100_000)
+    home_pickup_per_km: Decimal | None = Field(default=None, ge=0, le=5_000)
+    home_pickup_max_km: int = Field(default=40, ge=15, le=150)
+    drop_off_latitude: float | None = Field(default=None, ge=-90, le=90)
+    drop_off_longitude: float | None = Field(default=None, ge=-180, le=180)
+    home_dropoff_fee: Decimal | None = Field(default=None, ge=0, le=200_000)
+    home_dropoff_per_km: Decimal | None = Field(default=None, ge=0, le=5_000)
+    home_dropoff_max_km: int = Field(default=30, ge=5, le=150)
     allow_deposit: bool = True
     deposit_percent: int = Field(default=50, ge=10, le=100)
     balance_due_hours: int = Field(default=24, ge=0, le=168)
@@ -837,6 +1002,18 @@ def _clean_departure(db: Session, payload: DepartureIn, dep: TravelDeparture | N
             raise HTTPException(status_code=422, detail="Buses are booked by the seat. Turn on seat sales.")
     if not data["sell_seats"] and data["private_price"] is None:
         raise HTTPException(status_code=422, detail="Set a whole-car price, or turn on shared seats.")
+    if (data["drop_off_latitude"] is None) != (data["drop_off_longitude"] is None):
+        raise HTTPException(status_code=422, detail="Pin the drop-off point again.")
+    if data["home_dropoff_fee"] is not None and data["private_price"] is None:
+        raise HTTPException(status_code=422, detail="Home drop-off is for private trips. Set a whole-car price, "
+                                                    "or remove the home drop-off fee.")
+    if data["home_dropoff_fee"] is not None and data["drop_off_latitude"] is None:
+        raise HTTPException(status_code=422, detail="Pin the drop-off point on the map, so home drop-offs can be "
+                                                    "priced by distance from it.")
+    if data["home_pickup_per_km"] is not None and data["home_pickup_fee"] is None:
+        data["home_pickup_per_km"] = None
+    if data["home_dropoff_fee"] is None:
+        data["home_dropoff_per_km"] = None
     if data["home_pickup_fee"] is not None and data["private_price"] is None:
         raise HTTPException(status_code=422, detail="Home pickup is for private trips. Set a whole-car price, "
                                                     "or remove the home pickup fee.")
@@ -981,11 +1158,14 @@ def admin_update_departure(departure_id: int, payload: DepartureIn, db: Session 
             TravelBooking.trip_type == "shared").limit(1)) is not None:
         raise HTTPException(status_code=409, detail="Seats are already booked on this car. "
                                                     "It can't become private-only now.")
-    old_fee = None if dep.home_pickup_fee is None else _money(dep.home_pickup_fee)
-    new_fee = None if data["home_pickup_fee"] is None else _money(data["home_pickup_fee"])
-    if old_fee != new_fee and seats_taken(db, dep.id):
+    def _fees(src) -> tuple:
+        get = (lambda k: getattr(src, k)) if isinstance(src, TravelDeparture) else src.get
+        return tuple(None if get(k) is None else _money(get(k)) for k in (
+            "home_pickup_fee", "home_pickup_per_km", "home_dropoff_fee", "home_dropoff_per_km")) + (
+            get("home_pickup_max_km"), get("home_dropoff_max_km"), get("drop_off_latitude"), get("drop_off_longitude"))
+    if _fees(dep) != _fees(data) and seats_taken(db, dep.id):
         raise HTTPException(status_code=409, detail="This car already has a booking. "
-                                                    "The home pickup fee can't change now.")
+                                                    "Home pickup and drop-off prices can't change now.")
     for key, value in data.items():
         setattr(dep, key, value)
     _audit(db, staff.id, "travel.departure_updated", "travel_departure", dep.id, "Departure details changed.")
@@ -1012,8 +1192,8 @@ def credit_driver(db: Session, dep: TravelDeparture) -> EarningEntry | None:
     kept = sum((_money(b.amount_paid) - _money(b.refund_amount if b.refund_status else 0) for b in bookings),
                Decimal("0.00"))
     # Home pickup fees pay for the driver's fuel in town, so EkiMove takes no commission on them.
-    fees = sum((_money(b.pickup_fee) for b in bookings
-                if b.pickup_mode == "home" and not b.refund_status and _money(b.amount_paid) >= _money(b.amount_total)),
+    fees = sum((_money(b.pickup_fee) + _money(b.dropoff_fee) for b in bookings
+                if not b.refund_status and _money(b.amount_paid) >= _money(b.amount_total)),
                Decimal("0.00"))
     fees = min(fees, kept)
     gross, commission, net = split_fare(kept - fees)
@@ -1093,7 +1273,7 @@ def _manifest_row(db: Session, booking: TravelBooking, private: bool) -> dict:
         "checked_in": booking.checked_in_at is not None,
         **pickup_view(booking),
     }
-    if booking.pickup_mode == "home":
+    if booking.pickup_mode == "home" or booking.dropoff_mode == "home":
         # The driver needs the number to find a home-pickup passenger.
         row["phone"] = user.phone if user else None
     if private:

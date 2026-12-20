@@ -88,3 +88,42 @@ def find_pin(name: str, center: tuple[float, float], address: str | None = None,
                 return {"latitude": round(result["lat"], 6), "longitude": round(result["lon"], 6),
                         "label": result["label"][:200], "query": query}
     return None
+
+
+def search(text: str, center: tuple[float, float], radius_km: float | None = MAX_DISTANCE_KM) -> list[dict]:
+    """Addresses matching the text, near the centre (or anywhere in Nigeria when radius_km is None).
+    Used for travel pickups and drop-offs, which can be outside the service area."""
+    lat, lon = center
+    try:
+        if settings.geoapify_api_key:
+            params = {"text": text, "format": "json", "limit": 5, "apiKey": settings.geoapify_api_key,
+                      "bias": f"proximity:{lon},{lat}"}
+            params["filter"] = (f"circle:{lon},{lat},{int(radius_km * 1000)}" if radius_km
+                                else "countrycode:ng")
+            response = requests.get(GEOAPIFY_URL, timeout=8, params=params)
+            response.raise_for_status()
+            rows = [{"latitude": float(r["lat"]), "longitude": float(r["lon"]), "label": r.get("formatted") or text}
+                    for r in response.json().get("results", []) if "lat" in r and "lon" in r]
+        else:
+            params = {"q": text, "format": "jsonv2", "limit": 5, "countrycodes": "ng"}
+            if radius_km:
+                d = radius_km / 111
+                params.update(bounded=1, viewbox=f"{lon - d},{lat + d},{lon + d},{lat - d}")
+            with _nominatim_lock:
+                wait = 1.05 - (time.monotonic() - _nominatim_last[0])
+                if wait > 0:
+                    time.sleep(wait)
+                try:
+                    response = requests.get(NOMINATIM_URL, timeout=8, headers={"User-Agent": USER_AGENT},
+                                            params=params)
+                finally:
+                    _nominatim_last[0] = time.monotonic()
+            response.raise_for_status()
+            rows = [{"latitude": float(r["lat"]), "longitude": float(r["lon"]),
+                     "label": r.get("display_name") or text} for r in response.json() if "lat" in r and "lon" in r]
+    except (requests.RequestException, ValueError, KeyError) as exc:
+        logger.warning("Address search failed: %s", exc)
+        return []
+    if radius_km:
+        rows = [r for r in rows if _km(lat, lon, r["latitude"], r["longitude"]) <= radius_km]
+    return rows[:5]

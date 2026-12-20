@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, Download, Plus, Send } from 'lucide-react'
 import AdminShell from '../../layouts/AdminShell.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import StatusBadge from '../../components/ui/StatusBadge.jsx'
+import PlaceField from '../../components/travel/PlaceField.jsx'
 import { apiRequest, downloadFile } from '../../services/authService.js'
 import {
   adminCheckIn, adminDepartures, createDeparture, getManifest, getTravelOptions, setTravelOptions, getTravelReport, markTravelRefundPaid,
@@ -16,7 +17,8 @@ const SCHOOLS = ['Ado-Ekiti', 'EKSU', 'FUOYE', 'FUTIA']
 const CITIES = ['Lagos', 'Ibadan', 'Akure', 'Abeokuta', 'Abuja']
 const EMPTY = {
   origin: 'Ado-Ekiti', pickup_spot: '', destination: '', drop_off: '', departs_at: '', seats_total: 4,
-  price_per_seat: '', private_price: '', sell_seats: true, home_pickup_fee: '', allow_deposit: true, deposit_percent: 30, balance_due_hours: 0, refund_cutoff_hours: 24,
+  price_per_seat: '', private_price: '', sell_seats: true, home_pickup_fee: '', home_pickup_per_km: '250', home_pickup_max_km: 40,
+  drop_off_latitude: '', drop_off_longitude: '', home_dropoff_fee: '', home_dropoff_per_km: '250', home_dropoff_max_km: 30, allow_deposit: true, deposit_percent: 30, balance_due_hours: 0, refund_cutoff_hours: 24,
   operator_name: '', driver_id: '', vehicle_id: '', notes: '',
 }
 
@@ -39,6 +41,10 @@ function DepartureForm({ initial, drivers, onSaved, onCancel }) {
     private_price: initial.private_price == null ? '' : Number(initial.private_price),
     sell_seats: initial.sell_seats !== false,
     home_pickup_fee: initial.home_pickup_fee == null ? '' : Number(initial.home_pickup_fee),
+    home_pickup_per_km: initial.home_pickup_per_km == null ? '' : Number(initial.home_pickup_per_km),
+    drop_off_latitude: initial.drop_off_latitude ?? '', drop_off_longitude: initial.drop_off_longitude ?? '',
+    home_dropoff_fee: initial.home_dropoff_fee == null ? '' : Number(initial.home_dropoff_fee),
+    home_dropoff_per_km: initial.home_dropoff_per_km == null ? '' : Number(initial.home_dropoff_per_km),
   } : EMPTY))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -53,7 +59,7 @@ function DepartureForm({ initial, drivers, onSaved, onCancel }) {
     setForm((f) => ({
       ...f, vehicle_id: event.target.value,
       ...(vehicle ? { seats_total: vehicle.seats } : {}),
-      ...(vehicle?.kind === 'bus' ? { private_price: '', home_pickup_fee: '' } : {}),
+      ...(vehicle?.kind === 'bus' ? { private_price: '', home_pickup_fee: '', home_dropoff_fee: '' } : {}),
     }))
   }
   const chosen = (driver?.buses || []).find((v) => String(v.vehicle_id) === String(form.vehicle_id))
@@ -69,6 +75,13 @@ function DepartureForm({ initial, drivers, onSaved, onCancel }) {
       private_price: isBus || form.private_price === '' ? null : String(form.private_price),
       sell_seats: isBus || form.private_price === '' ? true : form.sell_seats,
       home_pickup_fee: isBus || form.private_price === '' || form.home_pickup_fee === '' ? null : String(form.home_pickup_fee),
+      home_pickup_per_km: form.home_pickup_per_km === '' ? null : String(form.home_pickup_per_km),
+      home_pickup_max_km: Number(form.home_pickup_max_km) || 40,
+      drop_off_latitude: form.drop_off_latitude === '' ? null : Number(form.drop_off_latitude),
+      drop_off_longitude: form.drop_off_longitude === '' ? null : Number(form.drop_off_longitude),
+      home_dropoff_fee: isBus || form.private_price === '' || form.home_dropoff_fee === '' ? null : String(form.home_dropoff_fee),
+      home_dropoff_per_km: form.home_dropoff_per_km === '' ? null : String(form.home_dropoff_per_km),
+      home_dropoff_max_km: Number(form.home_dropoff_max_km) || 30,
       deposit_percent: Number(form.deposit_percent), balance_due_hours: Number(form.balance_due_hours),
       refund_cutoff_hours: Number(form.refund_cutoff_hours), drop_off: form.drop_off || null,
       operator_name: form.operator_name || null, notes: form.notes || null,
@@ -146,6 +159,42 @@ function DepartureForm({ initial, drivers, onSaved, onCancel }) {
               Private trips only. The driver collects the group at their address and keeps all of this fee for fuel.
               Leave empty if everyone meets at the pickup point.
             </span></label>
+        )}
+        {!isBus && form.private_price !== '' && form.home_pickup_fee !== '' && (
+          <div className="form-grid-2">
+            <label className="field"><span className="field-label">Outside Ado-Ekiti: extra per km (₦)</span>
+              <input className="input" type="number" min="0" step="10" value={form.home_pickup_per_km} onChange={set('home_pickup_per_km')} placeholder="250" />
+              <span className="field-hint">Empty = Ado-Ekiti only.</span></label>
+            <label className="field"><span className="field-label">Furthest pickup (km by road)</span>
+              <input className="input" type="number" min="15" max="150" value={form.home_pickup_max_km} onChange={set('home_pickup_max_km')} /></label>
+          </div>
+        )}
+        {!isBus && form.private_price !== '' && (
+          <div className="stack stack-sm dropoff-setup">
+            <label className="field"><span className="field-label">Home drop-off fee at the destination (₦, optional)</span>
+              <input className="input" type="number" min="0" step="50" value={form.home_dropoff_fee} onChange={set('home_dropoff_fee')}
+                placeholder={form.destination === 'Lagos' ? '3000' : '2000'} />
+              <span className="field-hint">
+                Takes a private group on to their address. Covers the first 5 km from the drop-off point; the driver keeps it all.
+                Leave empty for drop-off point only.
+              </span></label>
+            {form.home_dropoff_fee !== '' && (
+              <>
+                <div className="form-grid-2">
+                  <label className="field"><span className="field-label">Extra per km after 5 km (₦)</span>
+                    <input className="input" type="number" min="0" step="10" value={form.home_dropoff_per_km} onChange={set('home_dropoff_per_km')}
+                      placeholder={form.destination === 'Lagos' ? '400' : '250'} /></label>
+                  <label className="field"><span className="field-label">Furthest drop-off (km by road)</span>
+                    <input className="input" type="number" min="5" max="150" value={form.home_dropoff_max_km} onChange={set('home_dropoff_max_km')} /></label>
+                </div>
+                <PlaceField label={`Pin the drop-off point${form.drop_off ? ` (${form.drop_off})` : ''}`} end="anywhere"
+                  pin={form.drop_off_latitude !== '' ? { latitude: Number(form.drop_off_latitude), longitude: Number(form.drop_off_longitude) } : null}
+                  onPin={(p) => setForm((f) => ({ ...f, drop_off_latitude: p ? p.latitude : '', drop_off_longitude: p ? p.longitude : '' }))}
+                  center={form.drop_off_latitude !== '' ? { latitude: Number(form.drop_off_latitude), longitude: Number(form.drop_off_longitude) } : undefined}
+                  hint={`Search "${form.drop_off || 'the drop-off point'}, ${form.destination || 'the city'}", then tap the exact spot. Home drop-offs are priced from here.`} />
+              </>
+            )}
+          </div>
         )}
         <label className="field"><span className="field-label">Operator or company (optional)</span>
           <input className="input" maxLength={160} value={form.operator_name} onChange={set('operator_name')} /></label>
@@ -260,6 +309,7 @@ function DepartureCard({ dep, onOpen, onEdit, onChanged }) {
             {dep.operator_name ? ` · ${dep.operator_name}` : ''} · {naira(dep.price_per_seat)} a seat
             {dep.private_price ? ` · ${naira(dep.private_price)} whole car` : ''}
             {dep.home_pickup_fee ? ` · home pickup ${naira(dep.home_pickup_fee)}` : ''}
+            {dep.home_dropoff_fee ? ` · home drop-off ${naira(dep.home_dropoff_fee)}` : ''}
           </p>
         </div>
       </div>
@@ -341,6 +391,12 @@ function BookingRow({ row, onChanged }) {
           Home pickup ({naira(row.pickup_fee)}): {row.pickup_address}
           {row.pickup_map_url && <> · <a href={row.pickup_map_url} target="_blank" rel="noreferrer">Map</a></>}
           {row.driver_on_way_at ? ' · Driver on the way' : ''}
+        </p>
+      )}
+      {row.dropoff_mode === 'home' && (
+        <p className="small">
+          Home drop-off ({naira(row.dropoff_fee)}): {row.dropoff_address}
+          {row.dropoff_map_url && <> · <a href={row.dropoff_map_url} target="_blank" rel="noreferrer">Map</a></>}
         </p>
       )}
       <p className="small">

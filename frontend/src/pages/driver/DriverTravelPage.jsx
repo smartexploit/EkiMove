@@ -132,6 +132,19 @@ function BusTrip({ trip, onChanged }) {
             {p.pickup_mode === 'home' && (
               <HomePickup passenger={p} tripOpen={['open', 'closed'].includes(trip.status)} onChanged={onChanged} />
             )}
+            {p.dropoff_mode === 'home' && (
+              <div className="stack stack-sm home-pickup-card">
+                <p className="small home-pickup-line"><Home size={15} aria-hidden="true" /> <span><strong>Home drop-off:</strong> {p.dropoff_address}</span></p>
+                <div className="row">
+                  {p.dropoff_map_url && (
+                    <a className="btn btn-sm" href={p.dropoff_map_url} target="_blank" rel="noreferrer">
+                      <Navigation size={16} aria-hidden="true" /> Directions
+                    </a>
+                  )}
+                  {p.phone && <a className="btn btn-sm" href={`tel:${p.phone}`}><Phone size={16} aria-hidden="true" /> Call</a>}
+                </div>
+              </div>
+            )}
           </li>
         ))}
         {trip.passengers.length === 0 && <li className="muted">No confirmed passengers yet.</li>}

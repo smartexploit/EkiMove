@@ -38,12 +38,14 @@ export default function LiveMap(props) {
 
   const placeholder = <div className="live-map" style={{ height: props.height || 280 }} aria-hidden="true" />
   if (!config) return placeholder
+  // A travel map can open on another city (a home drop-off in Lagos, say).
+  const shown = props.center ? { ...config, center: props.center } : config
   const google = config.provider === 'google' && config.google_key && !googleFailed
   return (
     <Suspense fallback={placeholder}>
       {google
-        ? <GoogleMap {...props} config={config} onFail={() => setGoogleFailed(true)} />
-        : <LeafletMap {...props} config={config} />}
+        ? <GoogleMap {...props} config={shown} onFail={() => setGoogleFailed(true)} />
+        : <LeafletMap {...props} config={shown} />}
     </Suspense>
   )
 }

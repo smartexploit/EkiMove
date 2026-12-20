@@ -5544,3 +5544,18 @@ a.chip {
 .option-switch .on { color: #1F6B4D; font-weight: 700; font-size: 13px; }
 .option-switch .off { color: #B94A28; font-weight: 700; font-size: 13px; }
 .linked-car { background: #FFF6E3; border-radius: 12px; padding: 10px 12px; margin: 0; }
+
+/* Travel: address search and map pins for home pickup and drop-off */
+.place-search { display: flex; gap: 8px; }
+.place-search .input { flex: 1; min-width: 0; }
+.place-results { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.place-results button { width: 100%; text-align: left; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; font: inherit; font-size: 14px; cursor: pointer; }
+.place-results button:hover { border-color: #2E8B63; }
+.place-field .pinned { color: #1F6B4D; font-weight: 600; }
+.door-quote { background: #F4F7F2; border-radius: 14px; padding: 12px 14px; }
+.quote-lines { margin: 0; display: grid; gap: 6px; }
+.quote-lines div { display: flex; justify-content: space-between; gap: 12px; font-size: 15px; }
+.quote-lines dd { margin: 0; font-weight: 700; white-space: nowrap; }
+.quote-lines .quote-total { border-top: 1px solid var(--line); padding-top: 6px; font-size: 17px; }
+.form-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.dropoff-setup { border-top: 1px dashed var(--line); padding-top: 12px; }
