@@ -6732,6 +6732,29 @@ def test_older_drivers_can_fill_in_missing_details_once(client):
                         json=details).status_code == 409
 
 
+def test_a_driver_can_add_a_missing_licence_number_after_approval_and_staff_can_fix_it(client):
+    driver = login(client, *DRIVER_LOGIN)
+    details = {k: v for k, v in DRIVER_DETAILS.items() if k != "licence_number"}
+    assert client.patch("/api/v1/driver-applications/me/details", headers=driver, json=details).status_code == 200
+    me = client.get("/api/v1/driver-applications/me", headers=driver).json()
+    # Approved, details complete, but no licence: the driver can still add it.
+    assert me["details_missing"] == [] and me["details"]["licence_number"] is None and me["can_edit_licence"] is True
+    bad = client.put("/api/v1/driver-applications/me/licence", headers=driver, json={"licence_number": "12"})
+    assert bad.status_code == 422
+    saved = client.put("/api/v1/driver-applications/me/licence", headers=driver, json={"licence_number": " abc 12345aa01 "})
+    assert saved.status_code == 200 and saved.json()["details"]["licence_number"] == "ABC12345AA01"
+    # Once added on an approved account, changes go through EkiMove staff.
+    assert saved.json()["can_edit_licence"] is False
+    assert client.put("/api/v1/driver-applications/me/licence", headers=driver,
+                      json={"licence_number": "XYZ98765BB02"}).status_code == 409
+    admin = login(client, *ADMIN_LOGIN)
+    fixed = client.put(f"/api/v1/admin/drivers/{_driver_id(client)}/licence", headers=admin,
+                       json={"licence_number": "XYZ98765BB02"})
+    assert fixed.status_code == 200 and fixed.json()["licence_number"] == "XYZ98765BB02"
+    assert client.put(f"/api/v1/admin/drivers/{_driver_id(client)}/licence", headers=driver,
+                      json={"licence_number": "XYZ98765BB03"}).status_code == 403
+
+
 def test_requirements_list_the_safety_promises(client):
     data = client.get("/api/v1/driver-applications/requirements").json()
     assert [p["key"] for p in data["pledges"]] == DRIVER_DETAILS["safety_pledges"]

@@ -271,6 +271,7 @@ def get_my_driver_application(
         **onboarding.review_info(driver),
         "details": onboarding.driver_details(driver),
         "details_missing": onboarding.details_missing(driver, vehicles),
+        "can_edit_licence": onboarding.can_edit_licence(driver),
         "invitations": onboarding.invitations_for(db, driver.id),
         "vehicles": [vehicle_row(vehicle) for vehicle in vehicles],
     }

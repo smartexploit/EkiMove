@@ -25,7 +25,7 @@ from app.auth import get_current_user, require_staff
 from app.config import settings
 from app.contacts import ContactError, clean_name, clean_phone
 from app.database import get_db
-from app.models import Driver, DriverInvitation, SupportMessage, SupportThread, User, Vehicle
+from app.models import AuditLog, Driver, DriverInvitation, SupportMessage, SupportThread, User, Vehicle
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/v1", tags=["driver onboarding"])
@@ -523,6 +523,43 @@ def update_my_details(payload: DetailsIn, db: Session = Depends(get_db),
     apply_details(driver, details)
     db.commit()
     return {"details": driver_details(driver), "details_missing": details_missing(driver, vehicles)}
+
+
+def clean_licence(value: str | None) -> str | None:
+    licence = re.sub(r"\s+", "", str(value or "")).upper()
+    if licence and not re.fullmatch(r"[A-Z0-9-]{6,20}", licence):
+        raise HTTPException(status_code=422, detail="Enter the licence number as printed on your licence "
+                                                    "(letters and numbers only).")
+    return licence or None
+
+
+def can_edit_licence(driver: Driver) -> bool:
+    """Drivers can correct it during review, and add it any time it's missing."""
+    return driver.verification_status == "pending" or not driver.licence_number
+
+
+class LicenceIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    licence_number: str = Field(min_length=1, max_length=32)
+
+
+@router.put("/driver-applications/me/licence")
+def update_my_licence(payload: LicenceIn, db: Session = Depends(get_db),
+                      current_user: User = Depends(get_current_user)) -> dict:
+    driver = _my_driver(db, current_user)
+    if not can_edit_licence(driver):
+        raise HTTPException(status_code=409, detail="Your licence number is locked after review. Message support "
+                                                    "to change it.")
+    licence = clean_licence(payload.licence_number)
+    if licence is None:
+        raise HTTPException(status_code=422, detail="Enter your driver's licence number.")
+    driver.licence_number = licence
+    db.add(AuditLog(actor_user_id=current_user.id, action="driver.licence_added", entity_type="driver",
+                    entity_id=str(driver.id), details="Driver added or corrected their licence number."))
+    db.commit()
+    vehicles = db.scalars(select(Vehicle).where(Vehicle.driver_id == driver.id)).all()
+    return {"details": driver_details(driver), "details_missing": details_missing(driver, vehicles),
+            "can_edit_licence": can_edit_licence(driver)}
 
 
 @router.get("/driver-applications/requirements")

@@ -246,6 +246,25 @@ class RemoveDriverRequest(BaseModel):
     reason: str = Field(min_length=3, max_length=500)
 
 
+class LicenceFixIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    licence_number: str | None = Field(default=None, max_length=32)
+
+
+@router.put("/drivers/{driver_id}/licence")
+def set_driver_licence(driver_id: int, payload: LicenceFixIn, db: Session = Depends(get_db),
+                       admin: User = Depends(require_staff("drivers"))) -> dict:
+    """Staff add or correct a driver's licence number (for example after checking the card)."""
+    driver = db.get(Driver, driver_id)
+    if driver is None:
+        raise HTTPException(status_code=404, detail="Driver not found.")
+    driver.licence_number = onboarding.clean_licence(payload.licence_number)
+    db.add(AuditLog(actor_user_id=admin.id, action="driver.licence_set", entity_type="driver", entity_id=str(driver.id),
+                    details="Licence number set by staff." if driver.licence_number else "Licence number cleared."))
+    db.commit()
+    return {"driver_id": driver.id, "licence_number": driver.licence_number}
+
+
 @router.post("/drivers/{driver_id}/remove")
 def remove_driver(
     driver_id: int,

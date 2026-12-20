@@ -170,6 +170,56 @@ function CompleteDetails({ application, onSaved }) {
   )
 }
 
+/** Add a missing driver's licence number (or correct it while the review is open). */
+function LicenceCard({ application, onSaved }) {
+  const current = application.details?.licence_number || ''
+  const [open, setOpen] = useState(!current)
+  const [value, setValue] = useState(current)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function save(event) {
+    event.preventDefault()
+    const licence = value.replace(/\s+/g, '').toUpperCase()
+    if (!/^[A-Z0-9-]{6,20}$/.test(licence)) {
+      setError('Enter the licence number as printed on your licence (letters and numbers only).')
+      return
+    }
+    setBusy(true)
+    setError('')
+    try {
+      const result = await apiRequest('/api/v1/driver-applications/me/licence', {
+        method: 'PUT', body: JSON.stringify({ licence_number: licence }),
+      })
+      setOpen(false)
+      onSaved(result)
+    } catch (err) {
+      setError(err.message || 'Could not save your licence number.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <section className="card stack" aria-labelledby="licence-title">
+      <h2 id="licence-title" className="card-title">Driver’s licence number</h2>
+      {current && !open ? (
+        <div className="row row-between">
+          <p>{current}</p>
+          <button type="button" className="btn btn-sm" onClick={() => setOpen(true)}>Change</button>
+        </div>
+      ) : (
+        <form className="form" onSubmit={save}>
+          <p className="muted small">{current ? 'Correct it as printed on your licence.' : 'You haven’t added it yet. Type it as printed on your licence.'}</p>
+          <label className="field"><span className="field-label">Licence number</span>
+            <input className="input" value={value} maxLength={32} autoCapitalize="characters" autoComplete="off"
+              onChange={(e) => setValue(e.target.value)} placeholder="e.g. ABC12345AA01" /></label>
+          <Alert tone="error">{error}</Alert>
+          <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save licence number'}</button>
+        </form>
+      )}
+    </section>
+  )
+}
+
 /** Review promise, inspection invitation and missing details on the driver status page. */
 export default function DriverOnboarding({ application, onUpdate }) {
   const invite = (application.invitations || []).find((i) => OPEN.includes(i.status))
@@ -183,6 +233,9 @@ export default function DriverOnboarding({ application, onUpdate }) {
       <ReviewCard application={application} />
       {application.details_missing?.length > 0 && (
         <CompleteDetails application={application} onSaved={(result) => onUpdate(result)} />
+      )}
+      {!(application.details_missing?.length > 0) && application.can_edit_licence && (
+        <LicenceCard application={application} onSaved={(result) => onUpdate(result)} />
       )}
     </>
   )

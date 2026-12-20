@@ -28,8 +28,39 @@ function formatDob(value) {
   return new Date(y, m - 1, d).toLocaleDateString('en-NG', { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
+/** Staff fix a driver's licence number after checking the card. */
+function LicenceEdit({ application, onSaved }) {
+  const [editing, setEditing] = useState(false)
+  const [value, setValue] = useState(application.details?.licence_number || '')
+  const [error, setError] = useState('')
+  async function save() {
+    setError('')
+    try {
+      const res = await apiRequest(`/api/v1/admin/drivers/${application.driver_id}/licence`, {
+        method: 'PUT', body: JSON.stringify({ licence_number: value.trim() || null }),
+      })
+      setEditing(false)
+      onSaved(res.licence_number)
+    } catch (err) {
+      setError(err.message || 'Could not save.')
+    }
+  }
+  if (!editing) {
+    return <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditing(true)}>Edit</button>
+  }
+  return (
+    <span className="row" style={{ gap: 6 }}>
+      <input className="input" value={value} maxLength={32} onChange={(e) => setValue(e.target.value)} aria-label="Licence number" />
+      <button type="button" className="btn btn-primary btn-sm" onClick={save}>Save</button>
+      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setEditing(false)}>Cancel</button>
+      {error && <span className="small" role="alert" style={{ color: '#B94A28' }}>{error}</span>}
+    </span>
+  )
+}
+
 function DetailsList({ application }) {
-  const d = application.details || {}
+  const [licence, setLicence] = useState(application.details?.licence_number || '')
+  const d = { ...(application.details || {}), licence_number: licence }
   const rows = [
     ['Gender', d.gender ? d.gender[0].toUpperCase() + d.gender.slice(1) : ''],
     ['Age', d.age != null ? `${d.age} (born ${formatDob(d.date_of_birth)})` : ''],
@@ -45,7 +76,10 @@ function DetailsList({ application }) {
       {rows.map(([label, value]) => (
         <div key={label}>
           <dt>{label}</dt>
-          <dd>{value || <span className="muted">Not given</span>}</dd>
+          <dd>
+            {value || <span className="muted">Not given</span>}
+            {label === 'Licence no.' && <> <LicenceEdit application={{ ...application, details: d }} onSaved={(v) => setLicence(v || '')} /></>}
+          </dd>
         </div>
       ))}
     </dl>
