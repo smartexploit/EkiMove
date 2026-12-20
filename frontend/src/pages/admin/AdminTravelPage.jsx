@@ -4,9 +4,11 @@ import AdminShell from '../../layouts/AdminShell.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import StatusBadge from '../../components/ui/StatusBadge.jsx'
 import PlaceField from '../../components/travel/PlaceField.jsx'
+import RequestChat from '../../components/travel/RequestChat.jsx'
 import { apiRequest, downloadFile } from '../../services/authService.js'
 import {
-  adminCheckIn, adminDepartures, addAdminPrivateCar, createDeparture, getAdminPrivateCars, getAdminPrivateRoutes, getManifest,
+  adminCheckIn, adminDepartures, addAdminPrivateCar, createDeparture, getAdminPrivateCars, getAdminPrivateDrivers,
+  getAdminPrivateRequests, getAdminPrivateRoutes, getManifest, setAdminPrivateDriver,
   getTravelOptions, saveAdminPrivateRoute, setAdminPrivateCar, setTravelOptions, getTravelReport, markTravelRefundPaid,
   messageTravellers, recordTravelPayment, setDepartureStatus, updateDeparture,
 } from '../../services/travelService.js'
@@ -15,7 +17,7 @@ import { travelTime } from '../../utils/travel.js'
 
 const naira = (value) => formatNaira(value, { decimals: 0 })
 const SCHOOLS = ['Ado-Ekiti', 'EKSU', 'FUOYE', 'FUTIA']
-const CITIES = ['Lagos', 'Ibadan', 'Akure', 'Abeokuta', 'Abuja']
+const CITIES = ['Lagos', 'Ibadan', 'Akure', 'Osogbo', 'Abuja']
 const EMPTY = {
   origin: 'Ado-Ekiti', pickup_spot: '', destination: '', drop_off: '', departs_at: '', seats_total: 4,
   price_per_seat: '', private_price: '', sell_seats: true, home_pickup_fee: '', home_pickup_per_km: '250', home_pickup_max_km: 40,
@@ -329,7 +331,9 @@ function DepartureCard({ dep, onOpen, onEdit, onChanged }) {
             : `The same car is also offered to ${dep.linked.map((l) => `${l.destination} (${travelTime(l.departs_at)})`).join(', ')}. The first booking takes the car and closes the others.`}
         </p>
       )}
-      {dep.private_route_id
+      {dep.private_request_id
+        ? <p className="small muted">Private trip agreed in the app chat between the passenger and the driver.</p>
+        : dep.private_route_id
         ? <p className="small muted">Private hire booked by a passenger for their own time.</p>
         : !dep.sell_seats && <p className="small muted">Private trip only: single seats aren’t sold on this car.</p>}
       {dep.paused && <Alert tone="warning">Hidden from passengers: the way this trip is booked is switched off above.</Alert>}
@@ -679,6 +683,62 @@ function RouteForm({ initial, onSaved, onCancel }) {
   )
 }
 
+/** Drivers private passengers can message for any date, time or place, and the recent conversations. */
+function MessageableDrivers() {
+  const [drivers, setDrivers] = useState(null)
+  const [requests, setRequests] = useState([])
+  const [openId, setOpenId] = useState(null)
+  const [error, setError] = useState('')
+  const load = useCallback(() => Promise.all([getAdminPrivateDrivers(), getAdminPrivateRequests()])
+    .then(([d, r]) => { setDrivers(d); setRequests(r) }).catch((err) => setError(err.message || 'Could not load.')), [])
+  useEffect(() => {
+    let live = true
+    Promise.all([getAdminPrivateDrivers(), getAdminPrivateRequests()])
+      .then(([d, r]) => { if (live) { setDrivers(d); setRequests(r) } })
+      .catch((err) => live && setError(err.message || 'Could not load.'))
+    return () => {
+      live = false
+    }
+  }, [])
+  async function toggle(d) {
+    setError('')
+    try {
+      await setAdminPrivateDriver(d.driver_id, !d.listed)
+      load()
+    } catch (err) {
+      setError(err.message || 'Could not save.')
+    }
+  }
+  return (
+    <section className="card stack">
+      <h2 className="section-title">Drivers passengers can message</h2>
+      <p className="muted small">Tick the drivers you trust with private trips. Passengers see their first name, rating and car, and can message them for any date, time or destination while they aren’t on a trip. The driver sends an offer; the passenger books and pays in the app.</p>
+      <Alert tone="error">{error}</Alert>
+      {drivers?.length === 0 && <p className="muted small">No approved drivers with an approved car yet.</p>}
+      {(drivers || []).map((d) => (
+        <label key={d.driver_id} className="check-row private-row">
+          <input type="checkbox" checked={d.listed} onChange={() => toggle(d)} />
+          <span><strong>{d.name}</strong> · {d.vehicle_name} · {d.plate_number}{d.on_trip ? ' · on a trip now' : ''}
+            <span className="muted small"> · {d.phone}</span></span>
+        </label>
+      ))}
+      {requests.length > 0 && (
+        <>
+          <h3 className="section-title">Recent requests</h3>
+          {requests.slice(0, 15).map((r) => (
+            <div key={r.id} className="private-row stack stack-sm">
+              <button type="button" className="link-button" onClick={() => setOpenId(openId === r.id ? null : r.id)}>
+                {r.passenger.first_name} → {r.driver.first_name}: {r.destination} · {r.status}{r.offer ? ` · ${naira(r.offer.price)}` : ''}
+              </button>
+              {openId === r.id && <RequestChat request={r} canSend={false} onSend={() => {}} />}
+            </div>
+          ))}
+        </>
+      )}
+    </section>
+  )
+}
+
 /** Private car hire: routes with one whole-car price each, and the pool of cars the app gives hires to. */
 function PrivateCars({ drivers }) {
   const [routes, setRoutes] = useState(null)
@@ -735,6 +795,7 @@ function PrivateCars({ drivers }) {
           </div>
         ))}
       </section>
+      <MessageableDrivers />
       <section className="card stack">
         <h2 className="section-title">Cars in the pool</h2>
         {cars?.length === 0 && <p className="muted small">No cars yet. Add the approved cars whose drivers will take private trips.</p>}

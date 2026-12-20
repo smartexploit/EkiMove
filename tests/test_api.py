@@ -17,7 +17,7 @@ from app.database import Base, get_db
 import app.main as main_module
 import app.driver_applications as driver_applications_module
 from app.main import app
-from app.models import (AuditLog, Driver, EarningEntry, Fare, Incident, Payment, Place, PlaceFare, Ride, RideRequest, ServiceArea, TravelBooking, TravelPayment, User, Vehicle, Zone)
+from app.models import (AuditLog, Driver, EarningEntry, Fare, Incident, Payment, Place, PlaceFare, Ride, RideRequest, ServiceArea, TravelBooking, TravelDeparture, TravelPayment, User, Vehicle, Zone)
 
 
 @pytest.fixture()
@@ -9704,6 +9704,97 @@ def test_private_cars_are_hired_at_the_passengers_time_and_the_app_picks_a_free_
         client.put(f"/api/v1/admin/travel/private-cars/{c['id']}", headers=admin, json={"is_active": False})
     assert client.get("/api/v1/travel/private-routes").json()["enabled"] is False
     assert hire(student, _hire_time(120)).status_code == 409
+
+
+def test_passengers_message_a_listed_driver_and_book_the_agreed_private_trip(client, sent_emails):
+    admin = login(client, *ADMIN_LOGIN)
+    driver = login(client, *DRIVER_LOGIN)
+    _travel_vehicle(client, "car", "EKT-REQ-01", 4)
+    # Not ticked by admin yet: passengers don't see the driver.
+    assert client.get("/api/v1/travel/drivers").json()["enabled"] is False
+    rows = client.get("/api/v1/admin/travel/private-drivers", headers=admin).json()
+    me = next(r for r in rows if r["driver_id"] == _driver_id(client))
+    assert me["listed"] is False
+    assert client.put(f"/api/v1/admin/travel/private-drivers/{me['driver_id']}", headers=admin,
+                      json={"listed": True}).json()["listed"] is True
+    shown = client.get("/api/v1/travel/drivers").json()
+    assert shown["enabled"] is True and shown["drivers"][0]["available"] is True
+    assert "phone" not in shown["drivers"][0] and "plate_number" not in shown["drivers"][0]
+
+    student = login(client, *PASSENGER_LOGIN)
+    created = client.post("/api/v1/travel/private-requests", headers=student, json={
+        "driver_id": me["driver_id"], "destination": "Osogbo", "wanted_at": _hire_time(48), "seats": 2,
+        "message": "Hi, two of us to Osogbo. Call me on 08031234567"})
+    assert created.status_code == 201, created.text
+    req = created.json()
+    assert req["status"] == "open" and "[number hidden]" in req["messages"][0]["body"]
+    assert "08031234567" not in req["messages"][0]["body"]
+
+    # The driver replies and sends an offer.
+    mine = client.get("/api/v1/driver/private-requests", headers=driver).json()
+    assert mine[0]["destination"] == "Osogbo" and mine[0]["passenger"]["first_name"]
+    assert client.post(f"/api/v1/driver/private-requests/{req['id']}/messages", headers=driver,
+                       json={"body": "Yes I can. Where should I pick you?"}).status_code == 201
+    too_soon = client.post(f"/api/v1/driver/private-requests/{req['id']}/offer", headers=driver,
+                           json={"departs_at": _hire_time(1), "price": "40000"})
+    assert too_soon.status_code == 422
+    offer = client.post(f"/api/v1/driver/private-requests/{req['id']}/offer", headers=driver,
+                        json={"departs_at": _hire_time(48), "price": "40000", "pickup": "Your gate, Ajilosun"})
+    assert offer.status_code == 200 and offer.json()["status"] == "offered"
+    assert offer.json()["offer"]["price"] == "40000.00"
+
+    view = client.get(f"/api/v1/travel/private-requests/{req['id']}/offer", headers=student).json()
+    assert view["available"] is True and view["departure"]["private_price"] == "40000.00"
+    booked = client.post(f"/api/v1/travel/private-requests/{req['id']}/book", headers=student, json={
+        "seats": 2, "traveller_names": ["Ada Obi", "Tolu Obi"], "payment_option": "deposit",
+        "email": "ada@example.com"})
+    assert booked.status_code == 201, booked.text
+    ticket = booked.json()["booking"]
+    assert ticket["amount_total"] == "40000.00" and ticket["trip_type"] == "private"
+    assert ticket["departure"]["destination"] == "Osogbo"
+    assert ticket["departure"]["pickup_spot"] == "Your gate, Ajilosun"
+    assert "Osogbo" in sent_emails[-1]["text"]
+    # Not on the public timetable, and the request is closed for chat.
+    assert all(d["id"] != ticket["departure"]["id"] for d in client.get("/api/v1/travel/departures").json()["departures"])
+    assert client.get("/api/v1/travel/private-requests", headers=student).json()[0]["status"] == "booked"
+    assert client.post(f"/api/v1/travel/private-requests/{req['id']}/messages", headers=student,
+                       json={"body": "Thanks"}).status_code == 409
+
+    # Cancelling the ticket puts the offer back, so it can be accepted again.
+    assert client.post(f"/api/v1/travel/bookings/{ticket['id']}/cancel", headers=student).status_code == 200
+    again = client.get("/api/v1/travel/private-requests", headers=student).json()[0]
+    assert again["status"] == "offered"
+
+    # Admin can see the conversation; unticking hides the driver.
+    assert client.get("/api/v1/admin/travel/private-requests", headers=admin).json()[0]["id"] == req["id"]
+    client.put(f"/api/v1/admin/travel/private-drivers/{me['driver_id']}", headers=admin, json={"listed": False})
+    assert client.get("/api/v1/travel/drivers").json()["enabled"] is False
+
+
+def test_a_driver_on_a_trip_cannot_be_messaged_and_passengers_have_a_request_limit(client):
+    admin = login(client, *ADMIN_LOGIN)
+    car = _travel_vehicle(client, "car", "EKT-REQ-02", 4)
+    client.put(f"/api/v1/admin/travel/private-drivers/{_driver_id(client)}", headers=admin, json={"listed": True})
+    student = login(client, *PASSENGER_LOGIN)
+
+    def ask(dest="Akure"):
+        return client.post("/api/v1/travel/private-requests", headers=student, json={
+            "driver_id": _driver_id(client), "destination": dest, "wanted_at": _hire_time(30)})
+    for dest in ("Akure", "Ilorin", "Abuja"):
+        assert ask(dest).status_code == 201
+    limit = ask("Osogbo")
+    assert limit.status_code == 409 and "3 open requests" in limit.json()["detail"]
+    for r in client.get("/api/v1/travel/private-requests", headers=student).json():
+        client.post(f"/api/v1/travel/private-requests/{r['id']}/cancel", headers=student)
+
+    dep = _travel_departure(client, admin, origin="Ado-Ekiti", destination="Ibadan", seats_total=4,
+                            driver_id=_driver_id(client), vehicle_id=car)
+    with session_for(client) as db:
+        db.get(TravelDeparture, dep["id"]).status = "departed"
+        db.commit()
+    assert client.get("/api/v1/travel/drivers").json()["drivers"][0]["available"] is False
+    busy = ask("Osogbo")
+    assert busy.status_code == 409 and "on a trip right now" in busy.json()["detail"]
 
 
 def test_each_booking_emails_a_ticket_and_payment_sends_a_confirmation(client, paystack, sent_emails):

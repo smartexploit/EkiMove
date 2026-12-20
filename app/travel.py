@@ -263,7 +263,8 @@ def expire_holds(db: Session) -> None:
         if _money(booking.amount_paid) == 0 and not checkout_in_progress(db, booking.id):
             booking.status = "expired"
     from app.private_hire import cancel_empty_hires  # avoid an import cycle
-    if cancel_empty_hires(db) or stale:
+    from app.private_requests import reopen_lapsed  # avoid an import cycle
+    if reopen_lapsed(db) | cancel_empty_hires(db) or stale:
         db.commit()
 
 
@@ -425,6 +426,7 @@ def departure_view(db: Session, dep: TravelDeparture, now: datetime | None = Non
         "kind": kind,
         "sell_seats": dep.sell_seats,
         "private_route_id": dep.private_route_id,
+        "private_request_id": dep.private_request_id,
         "shared_available": shared_available,
         "private_price": str(_money(dep.private_price)) if private_ok else None,
         "private_deposit": str(private_deposit(dep)) if private_ok else None,
@@ -533,6 +535,7 @@ def list_departures(origin: str | None = Query(default=None, max_length=80),
     expire_holds(db)
     now = _now()
     query = select(TravelDeparture).where(TravelDeparture.status == "open", TravelDeparture.private_route_id.is_(None),
+                                          TravelDeparture.private_request_id.is_(None),
                                           TravelDeparture.departs_at > now).order_by(TravelDeparture.departs_at)
     rows = [d for d in db.scalars(query).all() if now < booking_closes(d)]
     origins = sorted({d.origin for d in rows})

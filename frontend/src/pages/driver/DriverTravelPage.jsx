@@ -3,7 +3,11 @@ import { ArrowRight, Bus, CheckCircle2, Home, LocateFixed, Navigation, Phone } f
 import AppShell from '../../layouts/AppShell.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import StatusBadge from '../../components/ui/StatusBadge.jsx'
-import { driverCheckIn, driverOnMyWay, driverTripStatus, getMyBusTrips } from '../../services/travelService.js'
+import {
+  driverCheckIn, driverDeclineRequest, driverOnMyWay, driverRequestMessage, driverSendOffer, driverTripStatus, getDriverRequests,
+  getMyBusTrips,
+} from '../../services/travelService.js'
+import RequestChat from '../../components/travel/RequestChat.jsx'
 import { shareLocation } from '../../services/dispatchService.js'
 
 const SEND_EVERY_MS = 15000
@@ -29,6 +33,7 @@ function useShareBusLocation(onRoad) {
   return onRoad ? state : 'idle'
 }
 import { travelTime } from '../../utils/travel.js'
+import { whenVisible } from '../../utils/whenVisible.js'
 
 /** A private trip the driver collects at the passenger's home. */
 function HomePickup({ passenger, tripOpen, onChanged }) {
@@ -161,6 +166,111 @@ function BusTrip({ trip, onChanged }) {
   )
 }
 
+function nigeriaInput(hoursAhead) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  }).formatToParts(new Date(Date.now() + hoursAhead * 3600 * 1000))
+  const get = (type) => parts.find((p) => p.type === type)?.value
+  return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`
+}
+
+const REQUEST_LABEL = { open: 'New request', offered: 'Offer sent', booked: 'Booked', declined: 'Declined', cancelled: 'Cancelled' }
+
+/** A passenger asked this driver for a private trip: chat, then send an offer they can book and pay in the app. */
+function PrivateRequestCard({ request, onChanged }) {
+  const [offering, setOffering] = useState(false)
+  const [form, setForm] = useState(() => ({
+    when: '', price: request.offer?.price ? Number(request.offer.price) : '',
+    pickup: request.offer?.pickup || '',
+  }))
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const live = ['open', 'offered'].includes(request.status)
+  async function offer(event) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      await driverSendOffer(request.id, { departs_at: form.when, price: String(form.price), pickup: form.pickup.trim() })
+      setOffering(false)
+      onChanged()
+    } catch (err) {
+      setError(err.message || 'Could not send the offer.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function decline() {
+    setError('')
+    try {
+      await driverDeclineRequest(request.id)
+      onChanged()
+    } catch (err) {
+      setError(err.message || 'Could not decline.')
+    }
+  }
+  return (
+    <article className="card stack stack-sm">
+      <div className="row row-between">
+        <div>
+          <strong>{request.passenger.first_name}: {request.origin} to {request.destination}</strong>
+          <p className="muted small">{request.seats} {request.seats > 1 ? 'people' : 'person'} · wants to leave {travelTime(request.wanted_at)}</p>
+        </div>
+        <span className={`status-chip ${request.status}`}>{REQUEST_LABEL[request.status]}</span>
+      </div>
+      {request.offer && <p className="small">Your offer: <strong>₦{Number(request.offer.price).toLocaleString('en-NG')}</strong> · {travelTime(request.offer.departs_at)}{request.offer.pickup ? ` · ${request.offer.pickup}` : ''}</p>}
+      <RequestChat request={request} canSend={live} onSend={async (body) => { await driverRequestMessage(request.id, body); onChanged() }} />
+      <Alert tone="error">{error}</Alert>
+      {live && !offering && (
+        <div className="row">
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => setOffering(true)}>{request.offer ? 'Change offer' : 'Send an offer'}</button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={decline}>Can’t take it</button>
+        </div>
+      )}
+      {offering && (
+        <form className="stack stack-sm offer-box" onSubmit={offer}>
+          <label className="field"><span className="field-label">Date and time (Nigerian time)</span>
+            <input className="input" type="datetime-local" required min={nigeriaInput(3)} step={900} value={form.when}
+              onChange={(e) => setForm((f) => ({ ...f, when: e.target.value }))} /></label>
+          <label className="field"><span className="field-label">Price for the whole car (₦)</span>
+            <input className="input" type="number" min="1" step="500" required value={form.price}
+              onChange={(e) => setForm((f) => ({ ...f, price: e.target.value }))} />
+            <span className="field-hint">The passenger pays this in the app. EkiMove’s 10% comes off it, like any trip.</span></label>
+          <label className="field"><span className="field-label">Where you’ll pick them up</span>
+            <input className="input" maxLength={160} value={form.pickup} placeholder="e.g. Their gate on Ajilosun Street"
+              onChange={(e) => setForm((f) => ({ ...f, pickup: e.target.value }))} /></label>
+          <div className="row">
+            <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>{busy ? 'Sending…' : 'Send offer'}</button>
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => setOffering(false)}>Cancel</button>
+          </div>
+        </form>
+      )}
+    </article>
+  )
+}
+
+function PrivateRequests() {
+  const [rows, setRows] = useState(null)
+  const load = useCallback(() => getDriverRequests().then(setRows).catch(() => {}), [])
+  useEffect(() => {
+    let live = true
+    getDriverRequests().then((r) => live && setRows(r)).catch(() => {})
+    const timer = window.setInterval(whenVisible(() => getDriverRequests().then((r) => live && setRows(r)).catch(() => {})), 15000)
+    return () => {
+      live = false
+      window.clearInterval(timer)
+    }
+  }, [])
+  const shown = (rows || []).filter((r) => r.status !== 'cancelled' && r.status !== 'declined').slice(0, 10)
+  if (shown.length === 0) return null
+  return (
+    <section className="stack" aria-labelledby="req-title">
+      <h2 id="req-title" className="section-title">Private trip requests</h2>
+      {shown.map((r) => <PrivateRequestCard key={r.id} request={r} onChanged={load} />)}
+    </section>
+  )
+}
+
 export default function DriverTravelPage() {
   const [trips, setTrips] = useState({ loaded: false, list: [] })
   const [error, setError] = useState('')
@@ -196,6 +306,7 @@ export default function DriverTravelPage() {
             <p className="muted">No travel trips are assigned to you yet. The EkiMove team will add you to a departure.</p>
           </div>
         )}
+        <PrivateRequests />
         {trips.list.map((t) => <BusTrip key={t.id} trip={t} onChanged={load} />)}
       </div>
     </AppShell>

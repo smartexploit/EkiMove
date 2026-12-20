@@ -200,7 +200,8 @@ def book_private(payload: PrivateBookingIn, current_user: User = Depends(get_cur
 def cancel_empty_hires(db: Session) -> bool:
     """A hire whose booking expired or was cancelled frees its car: close the empty trip."""
     changed = False
-    empty = db.scalars(select(TravelDeparture).where(TravelDeparture.private_route_id.is_not(None),
+    empty = db.scalars(select(TravelDeparture).where(
+        TravelDeparture.private_route_id.is_not(None) | TravelDeparture.private_request_id.is_not(None),
                                                      TravelDeparture.status.in_(("open", "closed")))).all()
     for dep in empty:
         # A trip being created right now has no booking yet: only close ones whose bookings all ended.

@@ -4,6 +4,7 @@ import { goToInterswitch } from '../../utils/interswitch.js'
 import { ArrowRight, BadgeCheck, Bus, Car, Clock, Home, MapPin, Share2, ShieldCheck, Star, Ticket, Users } from 'lucide-react'
 import AppShell from '../../layouts/AppShell.jsx'
 import PlaceField from '../../components/travel/PlaceField.jsx'
+import RequestChat from '../../components/travel/RequestChat.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import CopyButton from '../../components/ui/CopyButton.jsx'
 import StatusBadge from '../../components/ui/StatusBadge.jsx'
@@ -13,7 +14,9 @@ import LazyMap from '../../components/map/LazyMap.jsx'
 import { whenVisible } from '../../utils/whenVisible.js'
 import { getStoredUser } from '../../services/authService.js'
 import {
-  bookPrivateCar, bookSeats, cancelTicket, changeTicketPickup, checkPrivateCar, getDepartures, getPrivateRoutes, postQuote, getMyTickets, shareBusTrip, stopSharingBusTrip,
+  acceptRequestOffer, bookPrivateCar, bookSeats, cancelPrivateRequest, cancelTicket, changeTicketPickup, checkPrivateCar,
+  createPrivateRequest, getDepartures, getMessageDrivers, getMyPrivateRequests, getPrivateRoutes, getRequestOffer, postQuote,
+  sendRequestMessage, getMyTickets, shareBusTrip, stopSharingBusTrip,
   startTicketCard, verifyTicketCard,
 } from '../../services/travelService.js'
 import { formatNaira } from '../../utils/format.js'
@@ -139,9 +142,18 @@ function BookingForm({ departure, user, company, onBooked, onClose, hire = null 
           dropoff_longitude: awayPin?.longitude ?? null,
         } : {}),
       }
-      const data = hire
-        ? await bookPrivateCar({ route_id: hire.route_id, departs_at: hire.departs_at, ...fields })
-        : await bookSeats({ departure_id: departure.id, trip_type: trip, ...fields })
+      let data
+      if (hire?.request_id) {
+        const { seats: s1, traveller_names: tn, payment_option: po, matric_number: mn, kin_phone: kp,
+          share_with_school: sw, email: em } = fields
+        data = await acceptRequestOffer(hire.request_id, {
+          seats: s1, traveller_names: tn, payment_option: po, matric_number: mn, kin_phone: kp, share_with_school: sw, email: em,
+        })
+      } else if (hire) {
+        data = await bookPrivateCar({ route_id: hire.route_id, departs_at: hire.departs_at, ...fields })
+      } else {
+        data = await bookSeats({ departure_id: departure.id, trip_type: trip, ...fields })
+      }
       onBooked(data.booking)
     } catch (err) {
       setError(err.message || 'Could not book. Please try again.')
@@ -831,6 +843,162 @@ function PrivateHire({ user, company, onBooked }) {
   )
 }
 
+const STATUS_LABEL = { open: 'Waiting for the driver', offered: 'Offer received', booked: 'Booked', declined: 'Declined', cancelled: 'Cancelled' }
+
+function RequestCard({ request, user, company, onChanged }) {
+  const [open, setOpen] = useState(request.status === 'offered')
+  const [offer, setOffer] = useState(null)
+  const [error, setError] = useState('')
+  const live = ['open', 'offered'].includes(request.status)
+  async function accept() {
+    setError('')
+    try {
+      const res = await getRequestOffer(request.id)
+      if (!res.available) {
+        setError('The driver has been booked for another trip at that time. Ask them for a new time.')
+        return
+      }
+      setOffer(res.departure)
+    } catch (err) {
+      setError(err.message || 'Could not open the offer.')
+    }
+  }
+  return (
+    <article className="card stack stack-sm">
+      <div className="row row-between">
+        <div>
+          <strong>{request.origin} to {request.destination}</strong>
+          <p className="muted small">{request.driver.first_name} · {request.driver.vehicle_name} · asked for {travelTime(request.wanted_at)}</p>
+        </div>
+        <span className={`status-chip ${request.status}`}>{STATUS_LABEL[request.status]}</span>
+      </div>
+      {request.offer && request.status === 'offered' && !offer && (
+        <div className="offer-box">
+          <p><strong>Offer: {naira(request.offer.price)} for the whole car</strong></p>
+          <p className="small">{travelTime(request.offer.departs_at)}{request.offer.pickup ? ` · Pickup: ${request.offer.pickup}` : ''}</p>
+          <div className="row">
+            <button type="button" className="btn btn-primary btn-sm" onClick={accept}>Accept and book</button>
+          </div>
+        </div>
+      )}
+      <Alert tone="error">{error}</Alert>
+      {offer && (
+        <BookingForm departure={offer} user={user} company={company} hire={{ request_id: request.id }}
+          onClose={() => setOffer(null)} onBooked={() => { setOffer(null); onChanged(true) }} />
+      )}
+      <button type="button" className="btn btn-ghost btn-sm" onClick={() => setOpen((v) => !v)}>
+        {open ? 'Hide messages' : `Messages (${request.messages.length})`}
+      </button>
+      {open && (
+        <RequestChat request={request} canSend={live}
+          onSend={async (body) => { await sendRequestMessage(request.id, body); onChanged() }} />
+      )}
+      {live && (
+        <button type="button" className="btn btn-ghost btn-sm" onClick={async () => { await cancelPrivateRequest(request.id); onChanged() }}>
+          Cancel request
+        </button>
+      )}
+    </article>
+  )
+}
+
+/** Drivers EkiMove lists for private trips: message one for any date, time or destination. */
+function MessageDriver({ user, company, onBooked }) {
+  const [drivers, setDrivers] = useState(null)
+  const [requests, setRequests] = useState([])
+  const [asking, setAsking] = useState(null)
+  const [form, setForm] = useState({ destination: '', when: '', seats: 1, message: '' })
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const refresh = useCallback(() => Promise.all([getMessageDrivers(), getMyPrivateRequests()])
+    .then(([d, r]) => { setDrivers(d); setRequests(r) }).catch(() => {}), [])
+  useEffect(() => {
+    let live = true
+    Promise.all([getMessageDrivers(), getMyPrivateRequests()])
+      .then(([d, r]) => { if (live) { setDrivers(d); setRequests(r) } }).catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [])
+  const waiting = requests.some((r) => ['open', 'offered'].includes(r.status))
+  useEffect(() => {
+    if (!waiting) return undefined
+    const timer = window.setInterval(whenVisible(refresh), 10000)
+    return () => window.clearInterval(timer)
+  }, [waiting, refresh])
+  async function submit(event) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      await createPrivateRequest({
+        driver_id: asking.driver_id, destination: form.destination.trim(), wanted_at: form.when,
+        seats: Number(form.seats), message: form.message.trim(),
+      })
+      setAsking(null)
+      setForm({ destination: '', when: '', seats: 1, message: '' })
+      refresh()
+    } catch (err) {
+      setError(err.message || 'Could not send your request.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (!drivers?.enabled && requests.length === 0) return null
+  const shownRequests = requests.filter((r) => r.status !== 'cancelled').slice(0, 6)
+  return (
+    <section className="stack" aria-labelledby="msg-title">
+      <h2 id="msg-title" className="section-title title-with-icon"><Users size={20} aria-hidden="true" /> Message a driver</h2>
+      <p className="muted">Need another day, time or place? Message one of EkiMove’s trusted drivers. When you agree, the driver sends an offer and you book and pay in the app.</p>
+      {shownRequests.map((r) => (
+        <RequestCard key={r.id} request={r} user={user} company={company}
+          onChanged={(booked) => { refresh(); if (booked) onBooked() }} />
+      ))}
+      {drivers?.enabled && (
+        <div className="driver-list">
+          {drivers.drivers.map((d) => (
+            <div key={d.driver_id} className="card driver-pick">
+              <div>
+                <strong>{d.first_name}</strong>
+                {d.rating ? <span className="muted small"> · <Star size={13} aria-hidden="true" /> {Number(d.rating).toFixed(1)}</span> : <span className="muted small"> · New driver</span>}
+                <p className="muted small">{d.vehicle_name} · up to {Math.min(4, d.seats)} passengers</p>
+              </div>
+              {d.available
+                ? <button type="button" className="btn btn-sm" onClick={() => { setAsking(d); setError('') }}>Message</button>
+                : <span className="muted small">On a trip</span>}
+            </div>
+          ))}
+        </div>
+      )}
+      {asking && (
+        <form className="card stack" onSubmit={submit}>
+          <h3 className="section-title">Ask {asking.first_name} for a private trip</h3>
+          <Alert tone="error">{error}</Alert>
+          <label className="field"><span className="field-label">Where to?</span>
+            <input className="input" required minLength={2} maxLength={120} value={form.destination} list="msg-cities"
+              onChange={(e) => setForm((f) => ({ ...f, destination: e.target.value }))} placeholder="e.g. Osogbo, Ilorin, Abuja" />
+            <datalist id="msg-cities">{['Akure', 'Ibadan', 'Lagos', 'Osogbo', 'Ilorin', 'Abuja', 'Ikere-Ekiti', 'Ijero-Ekiti'].map((c) => <option key={c} value={c} />)}</datalist>
+          </label>
+          <label className="field"><span className="field-label">When do you want to leave? (Nigerian time)</span>
+            <input className="input" type="datetime-local" required min={localMin(1)} step={900} value={form.when}
+              onChange={(e) => setForm((f) => ({ ...f, when: e.target.value }))} /></label>
+          <label className="field"><span className="field-label">How many people?</span>
+            <select className="select" value={form.seats} onChange={(e) => setForm((f) => ({ ...f, seats: e.target.value }))}>
+              {[1, 2, 3, 4].filter((n) => n <= asking.seats).map((n) => <option key={n} value={n}>{n}</option>)}
+            </select></label>
+          <label className="field"><span className="field-label">Message (optional)</span>
+            <textarea className="input" rows={2} maxLength={600} value={form.message}
+              onChange={(e) => setForm((f) => ({ ...f, message: e.target.value }))} placeholder="Where you are, luggage, anything the driver should know" /></label>
+          <div className="row">
+            <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Sending…' : 'Send request'}</button>
+            <button type="button" className="btn btn-ghost" onClick={() => setAsking(null)}>Cancel</button>
+          </div>
+        </form>
+      )}
+    </section>
+  )
+}
+
 export default function TravelPage() {
   const [departures, setDepartures] = useState({ loaded: false, list: [], destinations: [], company: null })
   const [tickets, setTickets] = useState({ list: [], payment: { instant: false, bank: null } })
@@ -907,6 +1075,8 @@ export default function TravelPage() {
         )}
 
         <PrivateHire user={user} company={departures.company} onBooked={() => { load(); window.scrollTo({ top: 0, behavior: 'smooth' }) }} />
+
+        <MessageDriver user={user} company={departures.company} onBooked={() => { load(); window.scrollTo({ top: 0, behavior: 'smooth' }) }} />
 
         <section className="stack" aria-labelledby="buses-title">
           <h2 id="buses-title" className="section-title title-with-icon"><Car size={20} aria-hidden="true" /> Upcoming trips</h2>

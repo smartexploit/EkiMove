@@ -57,6 +57,8 @@ class Driver(Base):
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), unique=True)
     photo_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
     verification_status: Mapped[str] = mapped_column(String(24), default="pending", nullable=False, index=True)
+    # Ticked by admin: shown to private-car passengers, who can message them to arrange a trip.
+    private_listed: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
     is_online: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     # Last location shared from the driver's phone while online (for
@@ -1013,6 +1015,43 @@ class PrivateCar(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class PrivateRequest(Base):
+    """A passenger asks a listed driver for a private trip on their own date, time and destination.
+    They chat in the app; the driver sends an offer; the passenger accepts and pays in the app."""
+
+    __tablename__ = "private_requests"
+    __table_args__ = (
+        CheckConstraint("status IN ('open', 'offered', 'booked', 'declined', 'cancelled')",
+                        name="ck_private_requests_status"),
+        CheckConstraint("seats BETWEEN 1 AND 4", name="ck_private_requests_seats"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    passenger_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    driver_id: Mapped[int] = mapped_column(ForeignKey("drivers.id", ondelete="RESTRICT"), index=True)
+    origin: Mapped[str] = mapped_column(String(80))
+    destination: Mapped[str] = mapped_column(String(120))
+    wanted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    seats: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(12), default="open", server_default="open", nullable=False)
+    offer_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    offer_departs_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    offer_pickup: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    booking_id: Mapped[int | None] = mapped_column(ForeignKey("travel_bookings.id", ondelete="SET NULL"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class PrivateRequestMessage(Base):
+    __tablename__ = "private_request_messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    request_id: Mapped[int] = mapped_column(ForeignKey("private_requests.id", ondelete="CASCADE"), index=True)
+    sender_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class TravelDeparture(Base):
     """A scheduled bus trip students book seats on (e.g. EKSU to Lagos)."""
 
@@ -1063,6 +1102,8 @@ class TravelDeparture(Base):
     # Set when a passenger booked a private car for their own time: the route it came from.
     private_route_id: Mapped[int | None] = mapped_column(ForeignKey("private_routes.id", ondelete="RESTRICT"),
                                                          nullable=True)
+    # Set when a passenger and a driver agreed this trip in the app chat (a private request).
+    private_request_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     created_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     departed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

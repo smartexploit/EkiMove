@@ -5570,3 +5570,25 @@ a.chip {
 .private-row p { margin: 2px 0 0; }
 .private-row .on { color: #1F6B4D; font-weight: 700; font-size: 13px; margin-left: 6px; }
 .private-row .off { color: #B94A28; font-weight: 700; font-size: 13px; margin-left: 6px; }
+
+/* Travel: private trip requests and chat */
+.req-chat { list-style: none; margin: 0; padding: 10px; display: grid; gap: 8px; background: #F4F7F2; border-radius: 14px; max-height: 320px; overflow-y: auto; }
+.req-chat li { display: grid; gap: 2px; max-width: 85%; }
+.req-chat li.mine { justify-self: end; text-align: right; }
+.req-chat li.sys { justify-self: center; text-align: center; max-width: 95%; }
+.req-chat .bubble { display: inline-block; padding: 8px 12px; border-radius: 14px; background: #fff; border: 1px solid var(--line); font-size: 15px; line-height: 1.4; text-align: left; }
+.req-chat li.mine .bubble { background: #0E4D3B; color: #fff; border-color: #0E4D3B; }
+.req-chat li.sys .bubble { background: #FFF6E3; border-color: #F2D9A0; font-size: 13px; }
+.req-chat .when { font-size: 11px; color: var(--muted, #6b7a73); }
+.req-send { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.req-send .input { flex: 1; min-width: 0; }
+.offer-box { background: #EEF5F0; border-radius: 14px; padding: 12px 14px; }
+.offer-box p { margin: 0 0 4px; }
+.status-chip { font-size: 12px; font-weight: 700; border-radius: 999px; padding: 4px 10px; background: #EEF2EF; color: #3B4A44; white-space: nowrap; }
+.status-chip.offered { background: #FFF1D6; color: #8A5A00; }
+.status-chip.booked { background: #DCEBE3; color: #0E4D3B; }
+.status-chip.declined, .status-chip.cancelled { background: #F6E3DD; color: #8E3218; }
+.driver-list { display: grid; gap: 10px; }
+.driver-pick { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 14px; }
+.driver-pick p { margin: 2px 0 0; }
+.link-button { background: none; border: 0; padding: 0; color: #0E4D3B; font: inherit; text-align: left; cursor: pointer; text-decoration: underline; }
