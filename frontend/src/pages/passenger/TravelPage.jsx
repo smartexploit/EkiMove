@@ -94,7 +94,7 @@ function HomePickupFields({ address, onAddress, pin, onPin }) {
 
 function BookingForm({ departure, user, company, onBooked, onClose }) {
   const [seats, setSeats] = useState(1)
-  const [trip, setTrip] = useState('shared')
+  const [trip, setTrip] = useState(departure.shared_available ? 'shared' : 'private')
   const [pickup, setPickup] = useState('spot')
   const [address, setAddress] = useState('')
   const [pin, setPin] = useState(null)
@@ -153,7 +153,13 @@ function BookingForm({ departure, user, company, onBooked, onClose }) {
   return (
     <form className="stack travel-book" onSubmit={submit} aria-label={`Book seats to ${departure.destination}`}>
       <Alert tone="error">{error}</Alert>
-      {departure.private_available && (
+      {departure.private_available && !departure.shared_available && (
+        <p className="choice-only">
+          <strong>Private car: {naira(departure.private_price)} for the whole car.</strong>{' '}
+          Just you and your group, up to {Math.min(MAX_SEATS, departure.seats_total)} people. No one else is booked into the car.
+        </p>
+      )}
+      {departure.private_available && departure.shared_available && (
         <fieldset className="choice-list">
           <legend className="choice-legend">How do you want to travel?</legend>
           <label className="choice">
@@ -302,17 +308,30 @@ function DepartureCard({ departure, user, company, open, onOpen, onBooked }) {
           <p className="travel-when"><Clock size={16} aria-hidden="true" /> {travelTime(departure.departs_at)}</p>
         </div>
         <div className="travel-price">
-          <span className="money">{naira(departure.price_per_seat)}</span>
-          <span className="muted small">per seat</span>
-          {departure.private_available && (
-            <span className="muted small">or {naira(departure.private_price)} whole car</span>
+          {departure.sell_seats ? (
+            <>
+              <span className="money">{naira(departure.price_per_seat)}</span>
+              <span className="muted small">per seat</span>
+              {departure.private_available && (
+                <span className="muted small">or {naira(departure.private_price)} whole car</span>
+              )}
+            </>
+          ) : (
+            <>
+              <span className="money">{naira(departure.private_price)}</span>
+              <span className="muted small">whole car</span>
+            </>
           )}
         </div>
       </div>
       <dl className="travel-facts">
         <div><dt><MapPin size={15} aria-hidden="true" /> Pickup</dt><dd>{departure.pickup_spot}</dd></div>
         {departure.drop_off && <div><dt><MapPin size={15} aria-hidden="true" /> Drop-off</dt><dd>{departure.drop_off}</dd></div>}
-        <div><dt><Users size={15} aria-hidden="true" /> Seats left</dt><dd>{departure.seats_left} of {departure.seats_total}</dd></div>
+        {departure.sell_seats ? (
+          <div><dt><Users size={15} aria-hidden="true" /> Seats left</dt><dd>{departure.seats_left} of {departure.seats_total}</dd></div>
+        ) : (
+          <div><dt><Car size={15} aria-hidden="true" /> Private car</dt><dd>Up to {departure.seats_total} people</dd></div>
+        )}
       </dl>
       <DriverPreview driver={departure.driver} />
       {departure.notes && <p className="muted small">{departure.notes}</p>}
@@ -322,7 +341,9 @@ function DepartureCard({ departure, user, company, open, onOpen, onBooked }) {
         <div>
           <button type="button" className="btn btn-primary" onClick={() => onOpen(departure.id)}
             disabled={!departure.bookable}>
-            {!departure.bookable ? 'Full' : departure.private_available ? 'Book a seat or the car' : 'Book a seat'}
+            {!departure.bookable ? 'Full'
+              : departure.shared_available && departure.private_available ? 'Book a seat or the car'
+                : departure.private_available ? 'Book the whole car' : 'Book a seat'}
           </button>
         </div>
       )}

@@ -21,6 +21,7 @@ How it works
 from __future__ import annotations
 
 import csv
+import json
 import io
 import secrets
 from datetime import date, datetime, time, timedelta, timezone
@@ -39,7 +40,7 @@ from app.config import settings
 from app.database import get_db
 from app.driver_applications import vehicle_name
 from app.ticket_emails import clean_email, queue_ticket_email
-from app.models import (AuditLog, Driver, EarningEntry, Incident, TravelBooking, TravelDeparture, TravelPayment, User,
+from app.models import (AppSetting, AuditLog, Driver, EarningEntry, Incident, TravelBooking, TravelDeparture, TravelPayment, User,
                         Vehicle)
 
 router = APIRouter(prefix="/api/v1", tags=["student travel"])
@@ -129,6 +130,56 @@ def maps_link(lat: float | None, lng: float | None) -> str | None:
     if lat is None or lng is None:
         return None
     return f"https://www.google.com/maps/dir/?api=1&destination={lat:.6f},{lng:.6f}"
+
+
+# Admin switches for the three ways to book. Turning one off hides it from passengers;
+# bookings already made are not touched.
+TRAVEL_OPTIONS_KEY = "travel_options"
+TRAVEL_OPTIONS = ("shared", "private", "bus")
+# A car offered on several routes: once one of them is booked, the others within this window close.
+CAR_LINK_WINDOW = timedelta(hours=12)
+
+
+def travel_options(db: Session) -> dict:
+    out = {k: True for k in TRAVEL_OPTIONS}
+    row = db.get(AppSetting, TRAVEL_OPTIONS_KEY)
+    if row is not None:
+        try:
+            saved = json.loads(row.value)
+            out.update({k: bool(saved[k]) for k in TRAVEL_OPTIONS if k in saved})
+        except (ValueError, TypeError):
+            pass
+    return out
+
+
+def vehicle_kind(db: Session, dep: TravelDeparture) -> str:
+    vehicle = db.get(Vehicle, dep.vehicle_id) if dep.vehicle_id else None
+    return "bus" if vehicle is not None and vehicle.vehicle_type == "bus" else "car"
+
+
+def linked_departures(db: Session, dep: TravelDeparture) -> list[TravelDeparture]:
+    """Other trips offered with the same vehicle around the same time."""
+    if dep.vehicle_id is None:
+        return []
+    return list(db.scalars(select(TravelDeparture).where(
+        TravelDeparture.vehicle_id == dep.vehicle_id, TravelDeparture.id != dep.id,
+        TravelDeparture.status.in_(("open", "closed", "departed")),
+        TravelDeparture.departs_at > _aware(dep.departs_at) - CAR_LINK_WINDOW,
+        TravelDeparture.departs_at < _aware(dep.departs_at) + CAR_LINK_WINDOW,
+    ).order_by(TravelDeparture.departs_at)).all())
+
+
+def _has_booking(db: Session, departure_id: int) -> bool:
+    return db.scalar(select(TravelBooking.id).where(TravelBooking.departure_id == departure_id,
+                                                    TravelBooking.status.in_(ACTIVE)).limit(1)) is not None
+
+
+def car_taken_by(db: Session, dep: TravelDeparture) -> TravelDeparture | None:
+    """The other trip this vehicle is already booked for, if any."""
+    for other in linked_departures(db, dep):
+        if other.status == "departed" or _has_booking(db, other.id):
+            return other
+    return None
 
 
 def deposit_per_seat(dep: TravelDeparture) -> Decimal:
@@ -300,12 +351,20 @@ def company_view() -> dict:
 
 # ---------------------------------------------------------------- views
 
-def departure_view(db: Session, dep: TravelDeparture, now: datetime | None = None) -> dict:
+def departure_view(db: Session, dep: TravelDeparture, now: datetime | None = None,
+                   options: dict | None = None) -> dict:
     now = now or _now()
+    options = options or travel_options(db)
     taken = seats_taken(db, dep.id)
     left = max(dep.seats_total - taken, 0)
-    bookable = dep.status == "open" and now < booking_closes(dep) and left > 0
-    private_ok = dep.private_price is not None and is_car(db, dep)
+    kind = vehicle_kind(db, dep)
+    taken_by = car_taken_by(db, dep) if taken == 0 else None
+    open_now = dep.status == "open" and now < booking_closes(dep) and taken_by is None
+    shared_on = dep.sell_seats and options["bus" if kind == "bus" else "shared"]
+    private_ok = dep.private_price is not None and kind == "car"
+    private_on = private_ok and options["private"]
+    shared_available = open_now and shared_on and left > 0
+    private_available = bool(open_now and private_on and taken == 0)
     return {
         "id": dep.id, "origin": dep.origin, "pickup_spot": dep.pickup_spot,
         "destination": dep.destination, "drop_off": dep.drop_off,
@@ -315,11 +374,17 @@ def departure_view(db: Session, dep: TravelDeparture, now: datetime | None = Non
         "deposit_per_seat": str(deposit_per_seat(dep)),
         "balance_due_at": _iso(balance_deadline(dep)), "refund_cutoff_at": _iso(refund_cutoff(dep)),
         "booking_closes_at": _iso(booking_closes(dep)),
-        "bookable": bookable,
+        "bookable": shared_available or private_available,
+        "kind": kind,
+        "sell_seats": dep.sell_seats,
+        "shared_available": shared_available,
         "private_price": str(_money(dep.private_price)) if private_ok else None,
         "private_deposit": str(private_deposit(dep)) if private_ok else None,
         # The whole car can only be booked while nobody has a seat in it yet.
-        "private_available": bool(private_ok and bookable and taken == 0),
+        "private_available": private_available,
+        # Booked for another route at the same time, or every way to book it is switched off.
+        "car_taken": taken_by is not None,
+        "paused": not (shared_on or private_on),
         "home_pickup_fee": (str(_money(dep.home_pickup_fee))
                             if private_ok and dep.home_pickup_fee is not None else None),
         "operator_name": dep.operator_name, "notes": dep.notes, "status": dep.status,
@@ -412,8 +477,11 @@ def list_departures(origin: str | None = Query(default=None, max_length=80),
         rows = [d for d in rows if d.origin.lower() == origin.lower()]
     if destination:
         rows = [d for d in rows if d.destination.lower() == destination.lower()]
-    return {"departures": [departure_view(db, d, now) for d in rows],
-            "origins": origins, "destinations": destinations, "company": company_view()}
+    options = travel_options(db)
+    views = [departure_view(db, d, now, options) for d in rows]
+    views = [v for v in views if not v["car_taken"] and not v["paused"]]
+    return {"departures": views, "origins": origins, "destinations": destinations, "company": company_view(),
+            "options": options}
 
 
 class BookingIn(BaseModel):
@@ -462,8 +530,22 @@ def book_seats(payload: BookingIn, current_user: User = Depends(get_current_user
     if payload.payment_option == "deposit" and not deposit_available(dep, now):
         raise HTTPException(status_code=409, detail="A deposit isn't possible for this departure any more. "
                                                     "Please pay in full.")
+    if dep.vehicle_id is not None:
+        # One booking at a time per vehicle, so a car offered on two routes can't be sold to both.
+        db.execute(select(Vehicle.id).where(Vehicle.id == dep.vehicle_id).with_for_update())
     taken = seats_taken(db, dep.id)
     left = dep.seats_total - taken
+    if taken == 0 and car_taken_by(db, dep) is not None:
+        raise HTTPException(status_code=409, detail="This car has just been booked for another trip. "
+                                                    "Choose another departure.")
+    options = travel_options(db)
+    kind = vehicle_kind(db, dep)
+    if payload.trip_type == "private" and not options["private"]:
+        raise HTTPException(status_code=409, detail="Private cars aren't available right now. Book a seat instead.")
+    if payload.trip_type == "shared" and not (dep.sell_seats and options["bus" if kind == "bus" else "shared"]):
+        raise HTTPException(status_code=409, detail=("This car is for private trips only. Choose the private car."
+                                                     if not dep.sell_seats else
+                                                     "Seats on this trip aren't available right now."))
     if payload.trip_type == "private":
         if dep.private_price is None or not is_car(db, dep):
             raise HTTPException(status_code=409, detail="This trip can only be booked by the seat.")
@@ -713,6 +795,8 @@ class DepartureIn(BaseModel):
     price_per_seat: Decimal = Field(ge=0, le=1_000_000)
     # Cars only: the price for the whole car. Leave empty to sell seats only.
     private_price: Decimal | None = Field(default=None, ge=0, le=5_000_000)
+    # Cars only: False sells the car as a private trip only.
+    sell_seats: bool = True
     # Private trips only: extra fee to collect the group at home in Ado-Ekiti. Leave empty for no home pickup.
     home_pickup_fee: Decimal | None = Field(default=None, ge=0, le=100_000)
     allow_deposit: bool = True
@@ -749,6 +833,10 @@ def _clean_departure(db: Session, payload: DepartureIn, dep: TravelDeparture | N
                                                         "Lower the number of seats.")
         if vehicle.vehicle_type == "bus" and data["private_price"] is not None:
             raise HTTPException(status_code=422, detail="Buses are booked by the seat. Remove the whole-car price.")
+        if vehicle.vehicle_type == "bus" and not data["sell_seats"]:
+            raise HTTPException(status_code=422, detail="Buses are booked by the seat. Turn on seat sales.")
+    if not data["sell_seats"] and data["private_price"] is None:
+        raise HTTPException(status_code=422, detail="Set a whole-car price, or turn on shared seats.")
     if data["home_pickup_fee"] is not None and data["private_price"] is None:
         raise HTTPException(status_code=422, detail="Home pickup is for private trips. Set a whole-car price, "
                                                     "or remove the home pickup fee.")
@@ -777,6 +865,9 @@ def _admin_departure(db: Session, dep: TravelDeparture) -> dict:
         "allow_deposit": dep.allow_deposit, "balance_due_hours": dep.balance_due_hours,
         "refund_cutoff_hours": dep.refund_cutoff_hours, "driver_id": dep.driver_id, "vehicle_id": dep.vehicle_id,
         "driver_name": driver_name, "plate_number": plate,
+        # The same car offered on other routes around this time; the first booking takes the car.
+        "linked": [{"id": o.id, "destination": o.destination, "departs_at": _iso(o.departs_at),
+                    "booked": o.status == "departed" or _has_booking(db, o.id)} for o in linked_departures(db, dep)],
         "seats_confirmed": sum(b.seats for b in confirmed),
         "seats_held": sum(b.seats for b in live if b.status == "awaiting_payment"),
         "seats_fully_paid": sum(b.seats for b in live if b.status == "paid"),
@@ -801,6 +892,34 @@ def admin_departures(include_past: bool = False, db: Session = Depends(get_db),
     if not include_past:
         query = query.where(TravelDeparture.departs_at > _now() - timedelta(days=3))
     return [_admin_departure(db, d) for d in db.scalars(query).all()]
+
+
+class TravelOptionsIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    shared: bool
+    private: bool
+    bus: bool
+
+
+@router.get("/admin/travel/options")
+def admin_travel_options(db: Session = Depends(get_db), _staff: User = Depends(require_staff("travel"))) -> dict:
+    return travel_options(db)
+
+
+@router.put("/admin/travel/options")
+def set_travel_options(payload: TravelOptionsIn, db: Session = Depends(get_db),
+                       staff: User = Depends(require_staff("travel"))) -> dict:
+    value = payload.model_dump()
+    row = db.get(AppSetting, TRAVEL_OPTIONS_KEY)
+    if row is None:
+        db.add(AppSetting(key=TRAVEL_OPTIONS_KEY, value=json.dumps(value), updated_by_user_id=staff.id))
+    else:
+        row.value, row.updated_by_user_id = json.dumps(value), staff.id
+    names = {"shared": "Shared car", "private": "Private car", "bus": "Bus"}
+    _audit(db, staff.id, "travel.options_changed", "app_setting", TRAVEL_OPTIONS_KEY,
+           "; ".join(f"{names[k]} {'on' if v else 'off'}" for k, v in value.items()))
+    db.commit()
+    return travel_options(db)
 
 
 @router.get("/admin/travel/drivers")
@@ -857,6 +976,11 @@ def admin_update_departure(departure_id: int, payload: DepartureIn, db: Session 
     if old_private != new_private and seats_taken(db, dep.id):
         raise HTTPException(status_code=409, detail="This car already has a booking. "
                                                     "The whole-car price can't change now.")
+    if dep.sell_seats and not data["sell_seats"] and db.scalar(select(TravelBooking.id).where(
+            TravelBooking.departure_id == dep.id, TravelBooking.status.in_(ACTIVE),
+            TravelBooking.trip_type == "shared").limit(1)) is not None:
+        raise HTTPException(status_code=409, detail="Seats are already booked on this car. "
+                                                    "It can't become private-only now.")
     old_fee = None if dep.home_pickup_fee is None else _money(dep.home_pickup_fee)
     new_fee = None if data["home_pickup_fee"] is None else _money(data["home_pickup_fee"])
     if old_fee != new_fee and seats_taken(db, dep.id):
@@ -1013,7 +1137,8 @@ def admin_record_payment(booking_id: int, payload: PaymentIn, db: Session = Depe
         raise HTTPException(status_code=409, detail="This booking isn't waiting for payment.")
     if booking.status == "expired":
         dep = db.get(TravelDeparture, booking.departure_id)
-        if dep.seats_total - seats_taken(db, dep.id) < seats_needed(dep, booking):
+        if dep.seats_total - seats_taken(db, dep.id) < seats_needed(dep, booking) or (
+                seats_taken(db, dep.id) == 0 and car_taken_by(db, dep) is not None):
             raise HTTPException(status_code=409, detail="This hold expired and there are no free seats now.")
         booking.status = "awaiting_payment"
     amount = _money(payload.amount)

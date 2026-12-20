@@ -5536,3 +5536,11 @@ a.chip {
 .home-pickup-line { display: flex; gap: 6px; align-items: flex-start; margin: 0; }
 .home-pickup-line svg { flex: none; margin-top: 2px; }
 .home-pickup textarea.input { resize: vertical; min-height: 64px; }
+.choice-only { background: #EEF5F0; border-radius: 14px; padding: 12px 14px; margin: 0; }
+.option-switches { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+.option-switch { display: flex; gap: 12px; align-items: flex-start; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; cursor: pointer; }
+.option-switch input { width: 22px; height: 22px; margin-top: 2px; accent-color: #0E4D3B; flex: none; }
+.option-switch > span { display: grid; gap: 2px; }
+.option-switch .on { color: #1F6B4D; font-weight: 700; font-size: 13px; }
+.option-switch .off { color: #B94A28; font-weight: 700; font-size: 13px; }
+.linked-car { background: #FFF6E3; border-radius: 12px; padding: 10px 12px; margin: 0; }

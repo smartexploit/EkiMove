@@ -18,6 +18,8 @@ export const verifyTicketCard = (id) => post(`/api/v1/travel/bookings/${id}/card
 export const adminDepartures = (includePast = false) =>
   apiRequest(`/api/v1/admin/travel/departures${includePast ? '?include_past=true' : ''}`)
 export const createDeparture = (body) => post('/api/v1/admin/travel/departures', body)
+export const getTravelOptions = () => apiRequest('/api/v1/admin/travel/options')
+export const setTravelOptions = (body) => put('/api/v1/admin/travel/options', body)
 export const updateDeparture = (id, body) => put(`/api/v1/admin/travel/departures/${id}`, body)
 export const setDepartureStatus = (id, status) => post(`/api/v1/admin/travel/departures/${id}/status`, { status })
 export const getManifest = (id) => apiRequest(`/api/v1/admin/travel/departures/${id}/manifest`)

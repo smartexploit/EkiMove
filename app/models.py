@@ -994,6 +994,8 @@ class TravelDeparture(Base):
     price_per_seat: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     # Cars only: the price to book the whole car (a private trip). None = shared seats only.
     private_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    # Cars only: False = the car is sold as a private trip only, never by the seat.
+    sell_seats: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)
     # Private trips only: extra fee to collect the passenger at home in town. None = pickup point only.
     home_pickup_fee: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
     allow_deposit: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)

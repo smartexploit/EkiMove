@@ -5,7 +5,7 @@ import Alert from '../../components/ui/Alert.jsx'
 import StatusBadge from '../../components/ui/StatusBadge.jsx'
 import { apiRequest, downloadFile } from '../../services/authService.js'
 import {
-  adminCheckIn, adminDepartures, createDeparture, getManifest, getTravelReport, markTravelRefundPaid,
+  adminCheckIn, adminDepartures, createDeparture, getManifest, getTravelOptions, setTravelOptions, getTravelReport, markTravelRefundPaid,
   messageTravellers, recordTravelPayment, setDepartureStatus, updateDeparture,
 } from '../../services/travelService.js'
 import { formatNaira } from '../../utils/format.js'
@@ -16,7 +16,7 @@ const SCHOOLS = ['Ado-Ekiti', 'EKSU', 'FUOYE', 'FUTIA']
 const CITIES = ['Lagos', 'Ibadan', 'Akure', 'Abeokuta', 'Abuja']
 const EMPTY = {
   origin: 'Ado-Ekiti', pickup_spot: '', destination: '', drop_off: '', departs_at: '', seats_total: 4,
-  price_per_seat: '', private_price: '', home_pickup_fee: '', allow_deposit: true, deposit_percent: 30, balance_due_hours: 0, refund_cutoff_hours: 24,
+  price_per_seat: '', private_price: '', sell_seats: true, home_pickup_fee: '', allow_deposit: true, deposit_percent: 30, balance_due_hours: 0, refund_cutoff_hours: 24,
   operator_name: '', driver_id: '', vehicle_id: '', notes: '',
 }
 
@@ -37,6 +37,7 @@ function DepartureForm({ initial, drivers, onSaved, onCancel }) {
     operator_name: initial.operator_name || '', notes: initial.notes || '', driver_id: initial.driver_id || '',
     vehicle_id: initial.vehicle_id || '', price_per_seat: Number(initial.price_per_seat),
     private_price: initial.private_price == null ? '' : Number(initial.private_price),
+    sell_seats: initial.sell_seats !== false,
     home_pickup_fee: initial.home_pickup_fee == null ? '' : Number(initial.home_pickup_fee),
   } : EMPTY))
   const [busy, setBusy] = useState(false)
@@ -66,6 +67,7 @@ function DepartureForm({ initial, drivers, onSaved, onCancel }) {
     const body = {
       ...form, seats_total: Number(form.seats_total), price_per_seat: String(form.price_per_seat),
       private_price: isBus || form.private_price === '' ? null : String(form.private_price),
+      sell_seats: isBus || form.private_price === '' ? true : form.sell_seats,
       home_pickup_fee: isBus || form.private_price === '' || form.home_pickup_fee === '' ? null : String(form.home_pickup_fee),
       deposit_percent: Number(form.deposit_percent), balance_due_hours: Number(form.balance_due_hours),
       refund_cutoff_hours: Number(form.refund_cutoff_hours), drop_off: form.drop_off || null,
@@ -131,6 +133,12 @@ function DepartureForm({ initial, drivers, onSaved, onCancel }) {
             </span></label>
         )}
         {!isBus && form.private_price !== '' && (
+          <label className="check-row">
+            <input type="checkbox" checked={form.sell_seats} onChange={(e) => setForm((f) => ({ ...f, sell_seats: e.target.checked }))} />
+            <span>Also sell single seats (shared car). Untick to offer this car as a private trip only.</span>
+          </label>
+        )}
+        {!isBus && form.private_price !== '' && (
           <label className="field"><span className="field-label">Home pickup fee in Ado-Ekiti (₦, optional)</span>
             <input className="input" type="number" min="0" step="50" value={form.home_pickup_fee} onChange={set('home_pickup_fee')}
               placeholder="1500" />
@@ -174,6 +182,56 @@ function Stat({ label, value }) {
   return <div className="stat"><p className="stat-label">{label}</p><p className="stat-value">{value}</p></div>
 }
 
+const OPTION_LABELS = [
+  ['shared', 'Shared car', 'Passengers pay per seat'],
+  ['private', 'Private car', 'Whole car, with home pickup where offered'],
+  ['bus', 'Bus', 'Book a seat'],
+]
+
+/** Switch each way to book on or off for passengers. Bookings already made are kept. */
+function BookingOptions({ onChanged }) {
+  const [options, setOptions] = useState(null)
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let active = true
+    getTravelOptions().then((o) => active && setOptions(o)).catch((err) => active && setError(err.message || 'Could not load.'))
+    return () => {
+      active = false
+    }
+  }, [])
+  async function toggle(key) {
+    setBusy(key)
+    setError('')
+    try {
+      setOptions(await setTravelOptions({ ...options, [key]: !options[key] }))
+      onChanged()
+    } catch (err) {
+      setError(err.message || 'Could not save.')
+    } finally {
+      setBusy('')
+    }
+  }
+  return (
+    <section className="card stack stack-sm">
+      <h2 className="section-title">Ways to book</h2>
+      <p className="muted small">Switch any of these off to stop new bookings of that kind straight away. Tickets already booked are not affected.</p>
+      <Alert tone="error">{error}</Alert>
+      <div className="option-switches">
+        {OPTION_LABELS.map(([key, label, hint]) => (
+          <label key={key} className="option-switch">
+            <input type="checkbox" role="switch" disabled={!options || Boolean(busy)} checked={Boolean(options?.[key])} onChange={() => toggle(key)} />
+            <span>
+              <strong>{label}</strong> <span className={options?.[key] ? 'on' : 'off'}>{options ? (options[key] ? 'On' : 'Off') : ''}</span>
+              <span className="muted small">{hint}</span>
+            </span>
+          </label>
+        ))}
+      </div>
+    </section>
+  )
+}
+
 function DepartureCard({ dep, onOpen, onEdit, onChanged }) {
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
@@ -213,6 +271,15 @@ function DepartureCard({ dep, onOpen, onEdit, onChanged }) {
         <Stat label="Collected" value={naira(dep.money_collected)} />
         <Stat label="Balances owed" value={naira(dep.balance_outstanding)} />
       </div>
+      {dep.linked?.length > 0 && (
+        <p className="small linked-car">
+          {dep.car_taken
+            ? `This car is booked for another trip (${dep.linked.filter((l) => l.booked).map((l) => `${l.destination}, ${travelTime(l.departs_at)}`).join('; ')}), so passengers can’t see this one.`
+            : `The same car is also offered to ${dep.linked.map((l) => `${l.destination} (${travelTime(l.departs_at)})`).join(', ')}. The first booking takes the car and closes the others.`}
+        </p>
+      )}
+      {!dep.sell_seats && <p className="small muted">Private trip only: single seats aren’t sold on this car.</p>}
+      {dep.paused && <Alert tone="warning">Hidden from passengers: the way this trip is booked is switched off above.</Alert>}
       {Number(dep.refunds_due) > 0 && <Alert tone="warning">Refunds to send: {naira(dep.refunds_due)}</Alert>}
       <Alert tone="error">{error}</Alert>
       <div className="row">
@@ -500,6 +567,7 @@ export default function AdminTravelPage() {
         {tab === 'departures' && openId && <Manifest id={openId} onBack={() => { setOpenId(null); load() }} />}
         {tab === 'departures' && !openId && (
           <>
+            {!editing && <BookingOptions onChanged={load} />}
             {editing ? (
               <DepartureForm initial={editing === 'new' ? null : editing} drivers={drivers}
                 onCancel={() => setEditing(null)} onSaved={() => { setEditing(null); load() }} />
@@ -514,7 +582,7 @@ export default function AdminTravelPage() {
             )}
             {!editing && list.rows.map((dep) => (
               <DepartureCard key={dep.id} dep={dep} onOpen={setOpenId} onEdit={setEditing}
-                onChanged={(saved) => setList((l) => ({ ...l, rows: l.rows.map((r) => (r.id === saved.id ? saved : r)) }))} />
+                onChanged={() => load()} />
             ))}
           </>
         )}

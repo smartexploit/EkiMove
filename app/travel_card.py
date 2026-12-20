@@ -65,7 +65,8 @@ def settle_checkout(db: Session, checkout: TravelCardCheckout) -> bool:
     reference = f"interswitch:{checkout.reference}"
 
     if booking.status == "expired" and dep.status == "open" \
-            and travel.seats_taken(db, dep.id) + travel.seats_needed(dep, booking) <= dep.seats_total:
+            and travel.seats_taken(db, dep.id) + travel.seats_needed(dep, booking) <= dep.seats_total \
+            and (travel.seats_taken(db, dep.id) > 0 or travel.car_taken_by(db, dep) is None):
         booking.status = "awaiting_payment"     # the seats were still free: give them back
 
     if booking.status in travel.ACTIVE:

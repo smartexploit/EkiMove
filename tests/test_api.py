@@ -9478,6 +9478,96 @@ def test_home_pickup_needs_a_private_price_and_is_not_on_buses(client):
     assert refused.status_code == 409 and "Home pickup isn't offered" in refused.json()["detail"]
 
 
+def _listed(client, dep_id):
+    return next((d for d in client.get("/api/v1/travel/departures").json()["departures"] if d["id"] == dep_id), None)
+
+
+def test_one_car_can_be_offered_on_several_routes_and_the_first_booking_takes_it(client):
+    admin = login(client, *ADMIN_LOGIN)
+    car_id = _travel_vehicle(client, "car", "EKT-LNK-01", 4)
+    akure = _travel_departure(client, admin, origin="Ado-Ekiti", destination="Akure", seats_total=4,
+                              price_per_seat="6000", private_price="22000", driver_id=_driver_id(client),
+                              vehicle_id=car_id, departs_at="2099-12-21T08:00")
+    lagos = _travel_departure(client, admin, origin="Ado-Ekiti", destination="Lagos", seats_total=4,
+                              price_per_seat="18000", private_price="66000", driver_id=_driver_id(client),
+                              vehicle_id=car_id, departs_at="2099-12-21T07:00")
+    later = _travel_departure(client, admin, origin="Ado-Ekiti", destination="Akure", seats_total=4,
+                              price_per_seat="6000", driver_id=_driver_id(client), vehicle_id=car_id,
+                              departs_at="2099-12-22T08:00")
+    assert _listed(client, akure["id"]) and _listed(client, lagos["id"])
+    linked = next(d for d in client.get("/api/v1/admin/travel/departures", headers=admin).json() if d["id"] == akure["id"])
+    assert [l["destination"] for l in linked["linked"]] == ["Lagos"]
+
+    student = login(client, *PASSENGER_LOGIN)
+    booked = _book(client, student, lagos["id"], seats=2, trip_type="private")
+    assert booked.status_code == 201, booked.text
+    # The car is going to Lagos now: the Akure trip that morning disappears, the next day's stays.
+    assert _listed(client, akure["id"]) is None and _listed(client, later["id"]) is not None
+    other = login(client, "08000000002", "Second-Test-Password-2!")
+    refused = _book(client, other, akure["id"])
+    assert refused.status_code == 409 and "booked for another trip" in refused.json()["detail"]
+    admin_view = next(d for d in client.get("/api/v1/admin/travel/departures", headers=admin).json()
+                      if d["id"] == akure["id"])
+    assert admin_view["car_taken"] is True and admin_view["linked"][0]["booked"] is True
+
+    # If that booking is cancelled, the car is free for either route again.
+    assert client.post(f"/api/v1/travel/bookings/{booked.json()['booking']['id']}/cancel",
+                       headers=student).status_code == 200
+    assert _listed(client, akure["id"]) is not None
+
+
+def test_admin_can_switch_each_way_to_book_on_and_off(client):
+    admin = login(client, *ADMIN_LOGIN)
+    assert client.get("/api/v1/admin/travel/options", headers=admin).json() == {
+        "shared": True, "private": True, "bus": True}
+    car_id = _travel_vehicle(client, "car", "EKT-OPT-01", 4)
+    bus_id = _travel_vehicle(client, "bus", "EKT-OPT-02", 14)
+    car = _travel_departure(client, admin, origin="Ado-Ekiti", destination="Ibadan", seats_total=4,
+                            price_per_seat="12000", private_price="44000", driver_id=_driver_id(client),
+                            vehicle_id=car_id)
+    bus = _travel_departure(client, admin, origin="Ado-Ekiti", destination="Lagos", seats_total=14,
+                            price_per_seat="15000", driver_id=_driver_id(client), vehicle_id=bus_id,
+                            departs_at="2099-12-25T06:00")
+    student = login(client, *PASSENGER_LOGIN)
+
+    off = client.put("/api/v1/admin/travel/options", headers=admin, json={"shared": True, "private": False, "bus": False})
+    assert off.status_code == 200 and off.json()["private"] is False
+    assert _listed(client, bus["id"]) is None
+    assert _listed(client, car["id"])["private_available"] is False
+    assert _book(client, student, car["id"], trip_type="private").status_code == 409
+    assert _book(client, student, bus["id"]).status_code == 409
+
+    client.put("/api/v1/admin/travel/options", headers=admin, json={"shared": False, "private": True, "bus": True})
+    listed = _listed(client, car["id"])
+    assert listed["shared_available"] is False and listed["private_available"] is True
+    assert _book(client, student, car["id"]).status_code == 409
+    assert _listed(client, bus["id"]) is not None
+    assert client.get("/api/v1/travel/departures").json()["options"]["shared"] is False
+
+
+def test_a_car_can_be_sold_as_a_private_trip_only(client):
+    admin = login(client, *ADMIN_LOGIN)
+    car_id = _travel_vehicle(client, "car", "EKT-PRO-01", 4)
+    base = {"origin": "Ado-Ekiti", "pickup_spot": "Fajuyi Park", "destination": "Akure", "seats_total": 4,
+            "price_per_seat": "6000", "departs_at": "2099-12-21T09:00", "driver_id": _driver_id(client),
+            "vehicle_id": car_id}
+    no_price = client.post("/api/v1/admin/travel/departures", headers=admin, json={**base, "sell_seats": False})
+    assert no_price.status_code == 422 and "whole-car price" in no_price.json()["detail"]
+    dep = client.post("/api/v1/admin/travel/departures", headers=admin,
+                      json={**base, "sell_seats": False, "private_price": "22000"}).json()
+    listed = _listed(client, dep["id"])
+    assert listed["sell_seats"] is False and listed["shared_available"] is False and listed["private_available"]
+    student = login(client, *PASSENGER_LOGIN)
+    refused = _book(client, student, dep["id"])
+    assert refused.status_code == 409 and "private trips only" in refused.json()["detail"]
+    assert _book(client, student, dep["id"], trip_type="private").status_code == 201
+
+    bus_id = _travel_vehicle(client, "bus", "EKT-PRO-02", 14)
+    bus = client.post("/api/v1/admin/travel/departures", headers=admin,
+                      json={**base, "vehicle_id": bus_id, "seats_total": 14, "sell_seats": False})
+    assert bus.status_code == 422
+
+
 def test_each_booking_emails_a_ticket_and_payment_sends_a_confirmation(client, paystack, sent_emails):
     admin = login(client, *ADMIN_LOGIN)
     student = login(client, *PASSENGER_LOGIN)
