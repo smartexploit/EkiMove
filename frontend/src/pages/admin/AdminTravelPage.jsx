@@ -36,7 +36,34 @@ function localInput(iso) {
   return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`
 }
 
-function DepartureForm({ initial, drivers, onSaved, onCancel }) {
+/** Route details from an earlier departure: everything except the driver, car and time. */
+function routeFrom(dep) {
+  const num = (v) => (v == null ? '' : Number(v))
+  return {
+    origin: dep.origin, pickup_spot: dep.pickup_spot, destination: dep.destination, drop_off: dep.drop_off || '',
+    price_per_seat: num(dep.price_per_seat), private_price: num(dep.private_price), sell_seats: dep.sell_seats !== false,
+    home_pickup_fee: num(dep.home_pickup_fee), home_pickup_per_km: num(dep.home_pickup_per_km),
+    home_pickup_max_km: dep.home_pickup_max_km ?? 40,
+    drop_off_latitude: dep.drop_off_latitude ?? '', drop_off_longitude: dep.drop_off_longitude ?? '',
+    home_dropoff_fee: num(dep.home_dropoff_fee), home_dropoff_per_km: num(dep.home_dropoff_per_km),
+    home_dropoff_max_km: dep.home_dropoff_max_km ?? 30,
+    allow_deposit: dep.allow_deposit !== false, deposit_percent: dep.deposit_percent ?? 30,
+    balance_due_hours: dep.balance_due_hours ?? 0, refund_cutoff_hours: dep.refund_cutoff_hours ?? 24, notes: dep.notes || '',
+  }
+}
+
+/** One saved route per destination and drop-off point, from the newest departure that used it. */
+function savedRoutes(rows) {
+  const seen = new Map()
+  for (const dep of [...rows].sort((a, b) => b.id - a.id)) {
+    if (dep.private_route_id || dep.private_request_id) continue
+    const key = `${dep.origin}|${dep.pickup_spot}|${dep.destination}|${dep.drop_off || ''}|${dep.kind}`
+    if (!seen.has(key)) seen.set(key, dep)
+  }
+  return [...seen.values()].sort((a, b) => a.destination.localeCompare(b.destination))
+}
+
+function DepartureForm({ initial, drivers, onSaved, onCancel, templates = [] }) {
   const [form, setForm] = useState(() => (initial ? {
     ...EMPTY, ...initial, departs_at: localInput(initial.departs_at), drop_off: initial.drop_off || '',
     operator_name: initial.operator_name || '', notes: initial.notes || '', driver_id: initial.driver_id || '',
@@ -107,6 +134,24 @@ function DepartureForm({ initial, drivers, onSaved, onCancel }) {
     <form className="card stack" onSubmit={submit} aria-label={initial ? 'Edit departure' : 'New departure'}>
       <h2 className="section-title">{initial ? 'Edit departure' : 'New departure'}</h2>
       <Alert tone="error">{error}</Alert>
+      {!initial && templates.length > 0 && (
+        <label className="field template-pick">
+          <span className="field-label">Fill from a saved route</span>
+          <select className="select" defaultValue="" onChange={(event) => {
+            const dep = templates.find((t) => String(t.id) === event.target.value)
+            if (dep) setForm((f) => ({ ...f, ...routeFrom(dep) }))
+          }}>
+            <option value="">Choose a route to copy its prices, pickup and drop-off…</option>
+            {templates.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.destination}{t.drop_off ? ` (${t.drop_off})` : ''} · {t.kind === 'bus' ? 'bus' : 'car'} · {naira(t.price_per_seat)} a seat
+                {t.private_price ? ` · ${naira(t.private_price)} whole car` : ''}
+              </option>
+            ))}
+          </select>
+          <span className="field-hint">Then choose the driver, the car and the date and time. You can still change anything.</span>
+        </label>
+      )}
       <datalist id="travel-schools">{SCHOOLS.map((s) => <option key={s} value={s} />)}</datalist>
       <datalist id="travel-cities">{CITIES.map((s) => <option key={s} value={s} />)}</datalist>
       <div className="form-grid">
@@ -873,7 +918,7 @@ export default function AdminTravelPage() {
           <>
             {!editing && <BookingOptions onChanged={load} />}
             {editing ? (
-              <DepartureForm initial={editing === 'new' ? null : editing} drivers={drivers}
+              <DepartureForm initial={editing === 'new' ? null : editing} drivers={drivers} templates={savedRoutes(list.rows)}
                 onCancel={() => setEditing(null)} onSaved={() => { setEditing(null); load() }} />
             ) : (
               <div className="row row-between">
