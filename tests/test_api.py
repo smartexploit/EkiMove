@@ -9630,6 +9630,82 @@ def test_private_cars_price_pickups_outside_ado_ekiti_and_home_drop_offs_by_dist
     assert changed.status_code == 409
 
 
+def _hire_time(hours=30):
+    from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+    return (_dt.now(_tz.utc) + _td(hours=hours)).isoformat()
+
+
+def test_private_cars_are_hired_at_the_passengers_time_and_the_app_picks_a_free_car(client, sent_emails):
+    admin = login(client, *ADMIN_LOGIN)
+    route = client.post("/api/v1/admin/travel/private-routes", headers=admin, json={
+        "pickup_spot": "Fajuyi Park", "destination": "Lagos", "drop_off": "Ojota", "price": "66000",
+        "home_pickup_fee": "1500", "home_pickup_per_km": "250"})
+    assert route.status_code == 201, route.text
+    route = route.json()
+    # No cars in the pool yet: private hire is off for passengers.
+    assert client.get("/api/v1/travel/private-routes").json()["enabled"] is False
+    car_a = _travel_vehicle(client, "car", "EKT-HIR-01", 4)
+    spare = _travel_vehicle(client, "car", "EKT-HIR-03", 4)   # same driver: can't drive two cars at once
+    add_driver(client, 70, 70, 70, "08000000070", "car", online=False)
+    car_b = 70
+    for vid in (car_a, spare, car_b):
+        assert client.post("/api/v1/admin/travel/private-cars", headers=admin, json={"vehicle_id": vid}).status_code == 201
+    listed = client.get("/api/v1/travel/private-routes").json()
+    assert listed["enabled"] is True and listed["routes"][0]["price"] == "66000.00"
+
+    # At least 6 hours' notice.
+    too_soon = client.get(f"/api/v1/travel/private-routes/{route['id']}/check", params={"departs_at": _hire_time(3)})
+    assert too_soon.status_code == 422 and "6 hours" in too_soon.json()["detail"]
+    when = _hire_time(30)
+    check = client.get(f"/api/v1/travel/private-routes/{route['id']}/check", params={"departs_at": when}).json()
+    assert check["available"] is True and check["departure"]["private_price"] == "66000.00"
+
+    student = login(client, *PASSENGER_LOGIN)
+    quote = client.post("/api/v1/travel/quote", headers=student, json={
+        "route_id": route["id"], "departs_at": when, "trip_type": "private", "pickup_mode": "home",
+        "pickup_latitude": 7.62, "pickup_longitude": 5.22})
+    assert quote.status_code == 200 and quote.json()["total"] == "67500.00"
+
+    def hire(user, at=when):
+        return client.post("/api/v1/travel/private-bookings", headers=user, json={
+            "route_id": route["id"], "departs_at": at, "seats": 2, "traveller_names": ["Ada Obi", "Tolu Obi"],
+            "email": "ada@example.com", "pickup_mode": "home", "pickup_address": "12 Ajilosun Street, blue gate",
+            "pickup_latitude": 7.62, "pickup_longitude": 5.22})
+    first = hire(student)
+    assert first.status_code == 201, first.text
+    ticket = first.json()["booking"]
+    assert ticket["trip_type"] == "private" and ticket["amount_total"] == "67500.00"
+    assert ticket["departure"]["destination"] == "Lagos"
+    # The trip doesn't show on the public timetable.
+    assert all(d["id"] != ticket["departure"]["id"]
+               for d in client.get("/api/v1/travel/departures").json()["departures"])
+
+    other = login(client, "08000000002", "Second-Test-Password-2!")
+    second = hire(other)
+    assert second.status_code == 201
+    # Two cars, both taken around that time: a third hire is refused, but later in the week is fine.
+    assert hire(other).status_code == 409
+    assert client.get(f"/api/v1/travel/private-routes/{route['id']}/check",
+                      params={"departs_at": when}).json()["available"] is False
+    assert hire(other, _hire_time(80)).status_code == 201
+    cars = client.get("/api/v1/admin/travel/private-cars", headers=admin).json()
+    # Fair turns: the later hire goes to the car that has waited longest.
+    assert sorted(len(c["hires"]) for c in cars) == [1, 1, 1]
+
+    # Cancelling frees the car again, and the empty trip is closed.
+    assert client.post(f"/api/v1/travel/bookings/{ticket['id']}/cancel", headers=student).status_code == 200
+    assert client.get(f"/api/v1/travel/private-routes/{route['id']}/check",
+                      params={"departs_at": when}).json()["available"] is True
+    trips = client.get("/api/v1/admin/travel/departures", headers=admin).json()
+    assert next(d for d in trips if d["id"] == ticket["departure"]["id"])["status"] == "cancelled"
+
+    # Taking a car out of the pool or switching private cars off stops new hires.
+    for c in cars:
+        client.put(f"/api/v1/admin/travel/private-cars/{c['id']}", headers=admin, json={"is_active": False})
+    assert client.get("/api/v1/travel/private-routes").json()["enabled"] is False
+    assert hire(student, _hire_time(120)).status_code == 409
+
+
 def test_each_booking_emails_a_ticket_and_payment_sends_a_confirmation(client, paystack, sent_emails):
     admin = login(client, *ADMIN_LOGIN)
     student = login(client, *PASSENGER_LOGIN)

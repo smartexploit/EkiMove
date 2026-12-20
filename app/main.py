@@ -31,6 +31,7 @@ from app.fare_calculator import router as fare_calculator_router
 from app.service_boundary import router as service_boundary_router
 from app.travel import router as travel_router
 from app.travel_card import router as travel_card_router
+from app.private_hire import router as private_hire_router
 from app.pickup_notes import clean_pickup_note, router as pickup_notes_router
 from app.fare_adjustments import adjustment_view, driver_options, latest as latest_adjustment, router as fare_adjustments_router
 from app.passenger_location import (BEFORE_PICKUP, clear_passenger_location, passenger_location_for_driver,
@@ -159,6 +160,7 @@ app.include_router(fare_calculator_router)
 app.include_router(service_boundary_router)
 app.include_router(travel_router)
 app.include_router(travel_card_router)
+app.include_router(private_hire_router)
 app.include_router(trip_checks_router)
 app.include_router(passenger_location_router)
 app.include_router(fare_adjustments_router)

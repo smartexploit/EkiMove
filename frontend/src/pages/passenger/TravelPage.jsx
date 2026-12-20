@@ -13,7 +13,7 @@ import LazyMap from '../../components/map/LazyMap.jsx'
 import { whenVisible } from '../../utils/whenVisible.js'
 import { getStoredUser } from '../../services/authService.js'
 import {
-  bookSeats, cancelTicket, changeTicketPickup, getDepartures, postQuote, getMyTickets, shareBusTrip, stopSharingBusTrip,
+  bookPrivateCar, bookSeats, cancelTicket, changeTicketPickup, checkPrivateCar, getDepartures, getPrivateRoutes, postQuote, getMyTickets, shareBusTrip, stopSharingBusTrip,
   startTicketCard, verifyTicketCard,
 } from '../../services/travelService.js'
 import { formatNaira } from '../../utils/format.js'
@@ -58,7 +58,7 @@ function useDoorQuote(departure, active, body) {
     if (!active) return undefined
     let live = true
     const timer = window.setTimeout(() => {
-      postQuote({ departure_id: departure.id, ...JSON.parse(key) })
+      postQuote({ ...(typeof departure.id === 'number' ? { departure_id: departure.id } : {}), ...JSON.parse(key) })
         .then((data) => live && setQuote({ data, error: '' }))
         .catch((err) => live && setQuote({ data: null, error: err.message || 'Could not work out the price.' }))
     }, 350)
@@ -70,7 +70,7 @@ function useDoorQuote(departure, active, body) {
   return active ? quote : { data: null, error: '' }
 }
 
-function BookingForm({ departure, user, company, onBooked, onClose }) {
+function BookingForm({ departure, user, company, onBooked, onClose, hire = null }) {
   const [seats, setSeats] = useState(1)
   const [trip, setTrip] = useState(departure.shared_available ? 'shared' : 'private')
   const [pickup, setPickup] = useState('spot')
@@ -96,6 +96,7 @@ function BookingForm({ departure, user, company, onBooked, onClose }) {
   const needsQuote = isHome || isAway
   const pinsReady = (!isHome || Boolean(pin)) && (!isAway || Boolean(awayPin))
   const quote = useDoorQuote(departure, needsQuote && pinsReady, {
+    ...(hire ? { route_id: hire.route_id, departs_at: hire.departs_at } : {}),
     trip_type: 'private', seats, pickup_mode: isHome ? 'home' : 'spot', dropoff_mode: isAway ? 'home' : 'spot',
     pickup_latitude: pin?.latitude ?? null, pickup_longitude: pin?.longitude ?? null,
     dropoff_latitude: awayPin?.latitude ?? null, dropoff_longitude: awayPin?.longitude ?? null,
@@ -124,8 +125,8 @@ function BookingForm({ departure, user, company, onBooked, onClose }) {
     setBusy(true)
     setError('')
     try {
-      const data = await bookSeats({
-        departure_id: departure.id, seats, trip_type: trip, traveller_names: names.map((n) => n.trim()),
+      const fields = {
+        seats, traveller_names: names.map((n) => n.trim()),
         payment_option: option, matric_number: matric.trim() || null, kin_phone: kin.trim() || null,
         share_with_school: share && Boolean(matric.trim()), email: email.trim(),
         pickup_mode: isHome ? 'home' : 'spot',
@@ -137,7 +138,10 @@ function BookingForm({ departure, user, company, onBooked, onClose }) {
           dropoff_address: awayAddress.trim(), dropoff_latitude: awayPin?.latitude ?? null,
           dropoff_longitude: awayPin?.longitude ?? null,
         } : {}),
-      })
+      }
+      const data = hire
+        ? await bookPrivateCar({ route_id: hire.route_id, departs_at: hire.departs_at, ...fields })
+        : await bookSeats({ departure_id: departure.id, trip_type: trip, ...fields })
       onBooked(data.booking)
     } catch (err) {
       setError(err.message || 'Could not book. Please try again.')
@@ -233,7 +237,7 @@ function BookingForm({ departure, user, company, onBooked, onClose }) {
       {isAway && (
         <PlaceField label={`Drop-off address in ${departure.destination} and a landmark`}
           placeholder="e.g. 5 Allen Avenue, Ikeja, beside the bank" address={awayAddress} onAddress={setAwayAddress}
-          pin={awayPin} onPin={setAwayPin} end="dropoff" departureId={departure.id}
+          pin={awayPin} onPin={setAwayPin} end="dropoff" departureId={hire ? null : departure.id} routeId={hire?.route_id}
           center={{ latitude: departure.drop_off_latitude, longitude: departure.drop_off_longitude }} />
       )}
       {needsQuote && (
@@ -747,6 +751,86 @@ function TicketCard({ ticket, payment, onChanged }) {
   )
 }
 
+/** Hours from now, in Nigerian time, as the value of a datetime-local input (times are always Nigerian time). */
+function localMin(hours) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(new Date(Date.now() + hours * 3600 * 1000 + 15 * 60 * 1000))
+  const get = (type) => parts.find((p) => p.type === type)?.value
+  return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`
+}
+
+/** A private car at the passenger's own day and time; EkiMove gives the trip to a free car. */
+function PrivateHire({ user, company, onBooked }) {
+  const [data, setData] = useState(null)
+  const [routeId, setRouteId] = useState(null)
+  const [when, setWhen] = useState('')
+  const [check, setCheck] = useState({ state: 'idle', departure: null, error: '' })
+  useEffect(() => {
+    let live = true
+    getPrivateRoutes().then((d) => live && setData(d)).catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [])
+  useEffect(() => {
+    if (!routeId || !when) return undefined
+    let live = true
+    const timer = window.setTimeout(() => {
+      setCheck({ state: 'checking', departure: null, error: '' })
+      checkPrivateCar(routeId, when)
+        .then((res) => live && setCheck({ state: res.available ? 'free' : 'busy', departure: res.departure, error: '' }))
+        .catch((err) => live && setCheck({ state: 'error', departure: null, error: err.message || 'Could not check.' }))
+    }, 300)
+    return () => {
+      live = false
+      window.clearTimeout(timer)
+    }
+  }, [routeId, when])
+  if (!data?.enabled) return null
+  const route = data.routes.find((r) => r.id === routeId)
+  const minNotice = data.min_notice_hours || 6
+  return (
+    <section className="stack private-hire" aria-labelledby="hire-title">
+      <h2 id="hire-title" className="section-title title-with-icon"><Car size={20} aria-hidden="true" /> Book a private car</h2>
+      <p className="muted">The whole car for you and your group, on the day and time you choose. Book at least {minNotice} hours ahead.</p>
+      <div className="hire-routes" role="group" aria-label="Where are you going?">
+        {data.routes.map((r) => (
+          <button key={r.id} type="button" className="hire-route" aria-pressed={routeId === r.id} onClick={() => setRouteId(r.id)}>
+            <span className="muted small">From {r.origin} to</span>
+            <span className="hire-dest">{r.destination}</span>
+            <span className="money">{naira(r.price)}</span>
+            <span className="muted small">whole car</span>
+          </button>
+        ))}
+      </div>
+      {route && (
+        <label className="field">
+          <span className="field-label">When do you want to leave? (Nigerian time)</span>
+          <input className="input" type="datetime-local" min={localMin(minNotice)} step={900} value={when}
+            onChange={(event) => setWhen(event.target.value)} />
+        </label>
+      )}
+      {route && when && (
+        <div role="status">
+          {check.state === 'checking' && <p className="muted small">Checking for a free car…</p>}
+          {check.state === 'busy' && <Alert tone="warning">No private car is free at that time. Try another time, or call EkiMove.</Alert>}
+          {check.state === 'error' && <Alert tone="error">{check.error}</Alert>}
+        </div>
+      )}
+      {route && when && check.state === 'free' && check.departure && (
+        <article className="card stack">
+          <p className="small"><strong>{route.origin} to {route.destination}</strong> · {travelTime(check.departure.departs_at)} · a verified EkiMove driver and car</p>
+          <BookingForm key={`${routeId}-${when}`} departure={check.departure} user={user} company={company}
+            hire={{ route_id: routeId, departs_at: when }}
+            onClose={() => setWhen('')} onBooked={() => { setWhen(''); setRouteId(null); onBooked() }} />
+        </article>
+      )}
+    </section>
+  )
+}
+
 export default function TravelPage() {
   const [departures, setDepartures] = useState({ loaded: false, list: [], destinations: [], company: null })
   const [tickets, setTickets] = useState({ list: [], payment: { instant: false, bank: null } })
@@ -821,6 +905,8 @@ export default function TravelPage() {
             {current.map((t) => <TicketCard key={t.id} ticket={t} payment={tickets.payment} onChanged={load} />)}
           </section>
         )}
+
+        <PrivateHire user={user} company={departures.company} onBooked={() => { load(); window.scrollTo({ top: 0, behavior: 'smooth' }) }} />
 
         <section className="stack" aria-labelledby="buses-title">
           <h2 id="buses-title" className="section-title title-with-icon"><Car size={20} aria-hidden="true" /> Upcoming trips</h2>

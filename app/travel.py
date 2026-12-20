@@ -262,7 +262,8 @@ def expire_holds(db: Session) -> None:
         # Keep the seats while the student is in the middle of paying by card.
         if _money(booking.amount_paid) == 0 and not checkout_in_progress(db, booking.id):
             booking.status = "expired"
-    if stale:
+    from app.private_hire import cancel_empty_hires  # avoid an import cycle
+    if cancel_empty_hires(db) or stale:
         db.commit()
 
 
@@ -423,6 +424,7 @@ def departure_view(db: Session, dep: TravelDeparture, now: datetime | None = Non
         "bookable": shared_available or private_available,
         "kind": kind,
         "sell_seats": dep.sell_seats,
+        "private_route_id": dep.private_route_id,
         "shared_available": shared_available,
         "private_price": str(_money(dep.private_price)) if private_ok else None,
         "private_deposit": str(private_deposit(dep)) if private_ok else None,
@@ -530,7 +532,7 @@ def list_departures(origin: str | None = Query(default=None, max_length=80),
     """Upcoming departures open for booking (no sign-in needed to look)."""
     expire_holds(db)
     now = _now()
-    query = select(TravelDeparture).where(TravelDeparture.status == "open",
+    query = select(TravelDeparture).where(TravelDeparture.status == "open", TravelDeparture.private_route_id.is_(None),
                                           TravelDeparture.departs_at > now).order_by(TravelDeparture.departs_at)
     rows = [d for d in db.scalars(query).all() if now < booking_closes(d)]
     origins = sorted({d.origin for d in rows})
@@ -703,7 +705,10 @@ def door_to_door(dep: TravelDeparture, payload) -> dict:
 
 class QuoteIn(BaseModel):
     model_config = ConfigDict(extra="ignore")
-    departure_id: int
+    departure_id: int | None = None
+    # Or a private car hire: the route and the chosen time.
+    route_id: int | None = None
+    departs_at: datetime | None = None
     seats: int = Field(default=1, ge=1, le=MAX_SEATS_PER_BOOKING)
     trip_type: Literal["shared", "private"] = "private"
     pickup_mode: Literal["spot", "home"] = "spot"
@@ -719,7 +724,11 @@ class QuoteIn(BaseModel):
 @router.post("/travel/quote")
 def quote_trip(payload: QuoteIn, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
     """The price of a trip with home pickup or drop-off, before booking."""
-    dep = db.get(TravelDeparture, payload.departure_id)
+    if payload.route_id is not None:
+        from app.private_hire import _route, _when, template  # avoid an import cycle
+        dep = template(_route(db, payload.route_id), _when(payload.departs_at or _now()))
+    else:
+        dep = db.get(TravelDeparture, payload.departure_id) if payload.departure_id else None
     if dep is None:
         raise HTTPException(status_code=404, detail="Departure not found.")
     if payload.trip_type == "private":
@@ -747,6 +756,7 @@ def quote_trip(payload: QuoteIn, current_user: User = Depends(get_current_user),
 
 @router.get("/travel/places")
 def search_places(q: str = Query(min_length=3, max_length=120), departure_id: int | None = None,
+                  route_id: int | None = None,
                   end: Literal["pickup", "dropoff", "anywhere"] = "pickup",
                   current_user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
     """Find an address: around Ado-Ekiti for a pickup, around the drop-off point for a drop-off,
@@ -759,7 +769,11 @@ def search_places(q: str = Query(min_length=3, max_length=120), departure_id: in
         return {"results": []}
     center, radius = geocode.ADO_EKITI_CENTER, 45
     if end == "dropoff":
-        dep = db.get(TravelDeparture, departure_id) if departure_id else None
+        if route_id is not None:
+            from app.models import PrivateRoute
+            dep = db.get(PrivateRoute, route_id)
+        else:
+            dep = db.get(TravelDeparture, departure_id) if departure_id else None
         if dep is None or dep.drop_off_latitude is None:
             raise HTTPException(status_code=404, detail="Departure not found.")
         center, radius = (dep.drop_off_latitude, dep.drop_off_longitude), dep.home_dropoff_max_km + 10

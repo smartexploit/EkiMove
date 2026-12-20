@@ -6,7 +6,8 @@ import StatusBadge from '../../components/ui/StatusBadge.jsx'
 import PlaceField from '../../components/travel/PlaceField.jsx'
 import { apiRequest, downloadFile } from '../../services/authService.js'
 import {
-  adminCheckIn, adminDepartures, createDeparture, getManifest, getTravelOptions, setTravelOptions, getTravelReport, markTravelRefundPaid,
+  adminCheckIn, adminDepartures, addAdminPrivateCar, createDeparture, getAdminPrivateCars, getAdminPrivateRoutes, getManifest,
+  getTravelOptions, saveAdminPrivateRoute, setAdminPrivateCar, setTravelOptions, getTravelReport, markTravelRefundPaid,
   messageTravellers, recordTravelPayment, setDepartureStatus, updateDeparture,
 } from '../../services/travelService.js'
 import { formatNaira } from '../../utils/format.js'
@@ -328,7 +329,9 @@ function DepartureCard({ dep, onOpen, onEdit, onChanged }) {
             : `The same car is also offered to ${dep.linked.map((l) => `${l.destination} (${travelTime(l.departs_at)})`).join(', ')}. The first booking takes the car and closes the others.`}
         </p>
       )}
-      {!dep.sell_seats && <p className="small muted">Private trip only: single seats aren’t sold on this car.</p>}
+      {dep.private_route_id
+        ? <p className="small muted">Private hire booked by a passenger for their own time.</p>
+        : !dep.sell_seats && <p className="small muted">Private trip only: single seats aren’t sold on this car.</p>}
       {dep.paused && <Alert tone="warning">Hidden from passengers: the way this trip is booked is switched off above.</Alert>}
       {Number(dep.refunds_due) > 0 && <Alert tone="warning">Refunds to send: {naira(dep.refunds_due)}</Alert>}
       <Alert tone="error">{error}</Alert>
@@ -579,6 +582,188 @@ function Report() {
   )
 }
 
+const ROUTE_EMPTY = {
+  origin: 'Ado-Ekiti', pickup_spot: 'Fajuyi Park', destination: '', drop_off: '', price: '', deposit_percent: 30,
+  balance_due_hours: 0, refund_cutoff_hours: 24, home_pickup_fee: '1500', home_pickup_per_km: '250', home_pickup_max_km: 40,
+  drop_off_latitude: '', drop_off_longitude: '', home_dropoff_fee: '', home_dropoff_per_km: '250', home_dropoff_max_km: 30,
+  notes: '', is_active: true,
+}
+
+function RouteForm({ initial, onSaved, onCancel }) {
+  const [form, setForm] = useState(() => {
+    if (!initial) return ROUTE_EMPTY
+    const out = { ...ROUTE_EMPTY }
+    for (const k of Object.keys(ROUTE_EMPTY)) out[k] = initial[k] ?? (typeof ROUTE_EMPTY[k] === 'boolean' ? ROUTE_EMPTY[k] : '')
+    return out
+  })
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const set = (key) => (event) => {
+    const value = event.target.type === 'checkbox' ? event.target.checked : event.target.value
+    setForm((f) => ({ ...f, [key]: value }))
+  }
+  const money = (v) => (v === '' || v == null ? null : String(v))
+  const pin = form.drop_off_latitude !== '' && form.drop_off_latitude != null
+    ? { latitude: Number(form.drop_off_latitude), longitude: Number(form.drop_off_longitude) } : null
+  async function submit(event) {
+    event.preventDefault()
+    setBusy(true)
+    setError('')
+    try {
+      onSaved(await saveAdminPrivateRoute(initial?.id, {
+        ...form, price: String(form.price), drop_off: form.drop_off || null, notes: form.notes || null,
+        deposit_percent: Number(form.deposit_percent), balance_due_hours: Number(form.balance_due_hours),
+        refund_cutoff_hours: Number(form.refund_cutoff_hours),
+        home_pickup_fee: money(form.home_pickup_fee), home_pickup_per_km: money(form.home_pickup_per_km),
+        home_pickup_max_km: Number(form.home_pickup_max_km) || 40,
+        home_dropoff_fee: money(form.home_dropoff_fee), home_dropoff_per_km: money(form.home_dropoff_per_km),
+        home_dropoff_max_km: Number(form.home_dropoff_max_km) || 30,
+        drop_off_latitude: pin ? pin.latitude : null, drop_off_longitude: pin ? pin.longitude : null,
+      }))
+    } catch (err) {
+      setError(err.message || 'Could not save.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <form className="card stack" onSubmit={submit}>
+      <h2 className="section-title">{initial ? 'Edit private route' : 'New private route'}</h2>
+      <datalist id="private-cities">{CITIES.map((c) => <option key={c} value={c} />)}</datalist>
+      <Alert tone="error">{error}</Alert>
+      <div className="form-grid-2">
+        <label className="field"><span className="field-label">From</span>
+          <input className="input" required value={form.origin} onChange={set('origin')} /></label>
+        <label className="field"><span className="field-label">Pickup point</span>
+          <input className="input" required value={form.pickup_spot} onChange={set('pickup_spot')} /></label>
+        <label className="field"><span className="field-label">To</span>
+          <input className="input" required list="private-cities" value={form.destination} onChange={set('destination')} placeholder="e.g. Lagos" /></label>
+        <label className="field"><span className="field-label">Drop-off point</span>
+          <input className="input" value={form.drop_off} onChange={set('drop_off')} placeholder="e.g. Ojota" /></label>
+      </div>
+      <label className="field"><span className="field-label">Whole-car price (₦)</span>
+        <input className="input" type="number" min="0" step="500" required value={form.price} onChange={set('price')} placeholder="66000" />
+        <span className="field-hint">The same price for any car in the pool. Up to 4 passengers.</span></label>
+      <div className="form-grid-2">
+        <label className="field"><span className="field-label">Home pickup fee in Ado-Ekiti (₦)</span>
+          <input className="input" type="number" min="0" step="50" value={form.home_pickup_fee} onChange={set('home_pickup_fee')} placeholder="Empty = pickup point only" /></label>
+        <label className="field"><span className="field-label">Outside Ado-Ekiti, per km (₦)</span>
+          <input className="input" type="number" min="0" step="10" value={form.home_pickup_per_km} onChange={set('home_pickup_per_km')} /></label>
+        <label className="field"><span className="field-label">Home drop-off fee (₦)</span>
+          <input className="input" type="number" min="0" step="50" value={form.home_dropoff_fee} onChange={set('home_dropoff_fee')}
+            placeholder={form.destination === 'Lagos' ? '3000' : '2000'} /></label>
+        <label className="field"><span className="field-label">Drop-off per km after 5 km (₦)</span>
+          <input className="input" type="number" min="0" step="10" value={form.home_dropoff_per_km} onChange={set('home_dropoff_per_km')}
+            placeholder={form.destination === 'Lagos' ? '400' : '250'} /></label>
+      </div>
+      {form.home_dropoff_fee !== '' && form.home_dropoff_fee != null && (
+        <PlaceField label={`Pin the drop-off point${form.drop_off ? ` (${form.drop_off})` : ''}`} end="anywhere" pin={pin}
+          onPin={(p) => setForm((f) => ({ ...f, drop_off_latitude: p ? p.latitude : '', drop_off_longitude: p ? p.longitude : '' }))}
+          center={pin || undefined}
+          hint={`Search "${form.drop_off || 'the drop-off point'}, ${form.destination || 'the city'}", then tap the exact spot.`} />
+      )}
+      <div className="form-grid-2">
+        <label className="field"><span className="field-label">Deposit (%)</span>
+          <input className="input" type="number" min="0" max="100" value={form.deposit_percent} onChange={set('deposit_percent')} /></label>
+        <label className="field"><span className="field-label">Free cancellation until (hours before)</span>
+          <input className="input" type="number" min="0" max="336" value={form.refund_cutoff_hours} onChange={set('refund_cutoff_hours')} /></label>
+      </div>
+      <label className="field"><span className="field-label">Note for travellers (optional)</span>
+        <input className="input" maxLength={500} value={form.notes} onChange={set('notes')} /></label>
+      <label className="check-row"><input type="checkbox" checked={form.is_active} onChange={set('is_active')} /> <span>Open for booking</span></label>
+      <div className="row">
+        <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save route'}</button>
+        <button type="button" className="btn btn-ghost" onClick={onCancel}>Cancel</button>
+      </div>
+    </form>
+  )
+}
+
+/** Private car hire: routes with one whole-car price each, and the pool of cars the app gives hires to. */
+function PrivateCars({ drivers }) {
+  const [routes, setRoutes] = useState(null)
+  const [cars, setCars] = useState(null)
+  const [editing, setEditing] = useState(null)
+  const [pick, setPick] = useState('')
+  const [error, setError] = useState('')
+  const load = useCallback(() => Promise.all([getAdminPrivateRoutes(), getAdminPrivateCars()])
+    .then(([r, c]) => { setRoutes(r); setCars(c) })
+    .catch((err) => setError(err.message || 'Could not load.')), [])
+  useEffect(() => {
+    let live = true
+    Promise.all([getAdminPrivateRoutes(), getAdminPrivateCars()])
+      .then(([r, c]) => { if (live) { setRoutes(r); setCars(c) } })
+      .catch((err) => live && setError(err.message || 'Could not load.'))
+    return () => {
+      live = false
+    }
+  }, [])
+  const inPool = new Set((cars || []).filter((c) => c.is_active).map((c) => c.vehicle_id))
+  const choices = drivers.flatMap((d) => d.buses.filter((v) => v.kind !== 'bus' && !inPool.has(v.vehicle_id))
+    .map((v) => ({ id: v.vehicle_id, label: `${d.name} · ${v.name || 'Car'} · ${v.plate_number}` })))
+  async function act(fn) {
+    setError('')
+    try {
+      await fn()
+      await load()
+    } catch (err) {
+      setError(err.message || 'Could not save.')
+    }
+  }
+  if (editing) {
+    return <RouteForm initial={editing === 'new' ? null : editing} onCancel={() => setEditing(null)} onSaved={() => { setEditing(null); load() }} />
+  }
+  return (
+    <div className="stack">
+      <p className="muted">Passengers choose a route, a day and a time (at least 6 hours ahead). The app gives the trip to a car in the pool that is free then, taking turns fairly. Each hire then shows under Departures like any trip.</p>
+      <Alert tone="error">{error}</Alert>
+      <section className="card stack">
+        <div className="row row-between"><h2 className="section-title">Routes and prices</h2>
+          <button type="button" className="btn btn-primary btn-sm" onClick={() => setEditing('new')}><Plus size={16} aria-hidden="true" /> New route</button></div>
+        {routes?.length === 0 && <p className="muted small">No routes yet. Add Akure, Ibadan and Lagos with their whole-car prices.</p>}
+        {(routes || []).map((r) => (
+          <div key={r.id} className="row row-between private-row">
+            <div>
+              <strong>{r.origin} → {r.destination}</strong> · {naira(r.price)}
+              <p className="muted small">
+                {r.home_pickup_fee ? `Home pickup ${naira(r.home_pickup_fee)}` : 'Pickup point only'}
+                {r.home_dropoff_fee ? ` · home drop-off ${naira(r.home_dropoff_fee)}` : ' · drop-off point only'}
+                {r.is_active ? '' : ' · Off'}
+              </p>
+            </div>
+            <button type="button" className="btn btn-sm" onClick={() => setEditing(r)}>Edit</button>
+          </div>
+        ))}
+      </section>
+      <section className="card stack">
+        <h2 className="section-title">Cars in the pool</h2>
+        {cars?.length === 0 && <p className="muted small">No cars yet. Add the approved cars whose drivers will take private trips.</p>}
+        {(cars || []).map((c) => (
+          <div key={c.id} className="row row-between private-row">
+            <div>
+              <strong>{c.vehicle} · {c.plate_number}</strong> <span className={c.is_active ? 'on' : 'off'}>{c.is_active ? 'In the pool' : 'Out of the pool'}</span>
+              <p className="muted small">{c.driver_name} · {c.driver_phone}</p>
+              {c.hires.length > 0 && (
+                <p className="small">Booked: {c.hires.map((h) => `${h.destination}, ${travelTime(h.departs_at)}`).join('; ')}</p>
+              )}
+            </div>
+            <button type="button" className="btn btn-sm" onClick={() => act(() => setAdminPrivateCar(c.id, !c.is_active))}>
+              {c.is_active ? 'Take out' : 'Put back'}
+            </button>
+          </div>
+        ))}
+        <div className="place-search">
+          <select className="select" value={pick} onChange={(e) => setPick(e.target.value)} aria-label="Car to add">
+            <option value="">Add an approved car…</option>
+            {choices.map((v) => <option key={v.id} value={v.id}>{v.label}</option>)}
+          </select>
+          <button type="button" className="btn btn-sm" disabled={!pick} onClick={() => act(async () => { await addAdminPrivateCar(Number(pick)); setPick('') })}>Add</button>
+        </div>
+      </section>
+    </div>
+  )
+}
+
 export default function AdminTravelPage() {
   const [tab, setTab] = useState('departures')
   const [list, setList] = useState({ loaded: false, rows: [] })
@@ -616,10 +801,12 @@ export default function AdminTravelPage() {
       <div className="stack">
         <div className="filter-pills" role="group" aria-label="Travel desk">
           <button type="button" className="pill" aria-pressed={tab === 'departures'} onClick={() => { setTab('departures'); setOpenId(null) }}>Departures</button>
+          <button type="button" className="pill" aria-pressed={tab === 'private'} onClick={() => { setTab('private'); setOpenId(null) }}>Private cars</button>
           <button type="button" className="pill" aria-pressed={tab === 'report'} onClick={() => setTab('report')}>School report</button>
         </div>
         <Alert tone="error">{error}</Alert>
         {tab === 'report' && <Report />}
+        {tab === 'private' && <PrivateCars drivers={drivers} />}
         {tab === 'departures' && openId && <Manifest id={openId} onBack={() => { setOpenId(null); load() }} />}
         {tab === 'departures' && !openId && (
           <>

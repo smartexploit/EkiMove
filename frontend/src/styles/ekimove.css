@@ -5559,3 +5559,14 @@ a.chip {
 .quote-lines .quote-total { border-top: 1px solid var(--line); padding-top: 6px; font-size: 17px; }
 .form-grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .dropoff-setup { border-top: 1px dashed var(--line); padding-top: 12px; }
+
+/* Travel: private car hire at your own time */
+.hire-routes { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.hire-route { display: grid; gap: 2px; text-align: left; background: #fff; border: 1.5px solid var(--line); border-radius: 16px; padding: 12px 14px; font: inherit; cursor: pointer; color: inherit; }
+.hire-route[aria-pressed='true'] { border-color: #0E4D3B; box-shadow: 0 0 0 3px rgba(14, 77, 59, 0.12); background: #F4F9F6; }
+.hire-route .hire-dest { font-weight: 800; font-size: 18px; color: #0E4D3B; }
+.hire-route .money { font-size: 20px; }
+.private-row { padding: 10px 0; border-top: 1px solid var(--line); align-items: flex-start; gap: 12px; }
+.private-row p { margin: 2px 0 0; }
+.private-row .on { color: #1F6B4D; font-weight: 700; font-size: 13px; margin-left: 6px; }
+.private-row .off { color: #B94A28; font-weight: 700; font-size: 13px; margin-left: 6px; }

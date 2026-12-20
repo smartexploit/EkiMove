@@ -970,6 +970,49 @@ class PlaceSuggestion(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class PrivateRoute(Base):
+    """A route a private car can be hired on at any time the passenger chooses (e.g. Ado-Ekiti to Lagos)."""
+
+    __tablename__ = "private_routes"
+    __table_args__ = (
+        CheckConstraint("price >= 0", name="ck_private_routes_price"),
+        CheckConstraint("deposit_percent BETWEEN 0 AND 100", name="ck_private_routes_deposit"),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    origin: Mapped[str] = mapped_column(String(80))
+    pickup_spot: Mapped[str] = mapped_column(String(160))
+    destination: Mapped[str] = mapped_column(String(80))
+    drop_off: Mapped[str | None] = mapped_column(String(160), nullable=True)
+    drop_off_latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    drop_off_longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    price: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    deposit_percent: Mapped[int] = mapped_column(Integer, default=30, server_default="30")
+    balance_due_hours: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    refund_cutoff_hours: Mapped[int] = mapped_column(Integer, default=24, server_default="24")
+    home_pickup_fee: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    home_pickup_per_km: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    home_pickup_max_km: Mapped[int] = mapped_column(Integer, default=40, server_default="40")
+    home_dropoff_fee: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    home_dropoff_per_km: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    home_dropoff_max_km: Mapped[int] = mapped_column(Integer, default=30, server_default="30")
+    notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class PrivateCar(Base):
+    """A driver's car in the pool for private hire. The app gives each hire to a car that is free then."""
+
+    __tablename__ = "private_cars"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    vehicle_id: Mapped[int] = mapped_column(ForeignKey("vehicles.id", ondelete="RESTRICT"), unique=True)
+    driver_id: Mapped[int] = mapped_column(ForeignKey("drivers.id", ondelete="RESTRICT"))
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, server_default="true", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
 class TravelDeparture(Base):
     """A scheduled bus trip students book seats on (e.g. EKSU to Lagos)."""
 
@@ -1017,6 +1060,9 @@ class TravelDeparture(Base):
     vehicle_id: Mapped[int | None] = mapped_column(ForeignKey("vehicles.id", ondelete="RESTRICT"), nullable=True)
     status: Mapped[str] = mapped_column(String(16), default="open", nullable=False, index=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # Set when a passenger booked a private car for their own time: the route it came from.
+    private_route_id: Mapped[int | None] = mapped_column(ForeignKey("private_routes.id", ondelete="RESTRICT"),
+                                                         nullable=True)
     created_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     departed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

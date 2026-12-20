@@ -9,7 +9,7 @@ import { apiRequest } from '../../services/authService.js'
  * `end` is "pickup", "dropoff" or "anywhere" (staff pinning a drop-off point).
  */
 export default function PlaceField({
-  label, placeholder, address, onAddress, pin, onPin, center, departureId = null, end = 'pickup', allowHere = false,
+  label, placeholder, address, onAddress, pin, onPin, center, departureId = null, routeId = null, end = 'pickup', allowHere = false,
   hint = null,
 }) {
   const [query, setQuery] = useState('')
@@ -30,6 +30,7 @@ export default function PlaceField({
     try {
       const params = new URLSearchParams({ q, end })
       if (departureId) params.set('departure_id', departureId)
+      if (routeId) params.set('route_id', routeId)
       const data = await apiRequest(`/api/v1/travel/places?${params}`)
       setResults(data.results || [])
       setState(data.results?.length ? '' : 'Nothing found. Tap the map where it is instead.')
