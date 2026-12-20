@@ -23,16 +23,29 @@ export default function InstantTransfer({ rideId, amount, paid, onPaid, onUnavai
   const [agree, setAgree] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [needsPhone, setNeedsPhone] = useState(false)
 
   useEffect(() => {
     let active = true
     getMyVirtualAccount()
-      .then((data) => active && setState({ loaded: true, account: data.account }))
+      .then((data) => {
+        if (!active) return
+        // No phone number yet: Paystack can't open a personal account, so use EkiMove's account.
+        if (!data.account && data.needs_phone) {
+          setNeedsPhone(true)
+          return
+        }
+        setState({ loaded: true, account: data.account })
+      })
       .catch(() => active && setState({ loaded: true, account: null }))
     return () => {
       active = false
     }
   }, [])
+
+  useEffect(() => {
+    if (needsPhone) onUnavailable?.()
+  }, [needsPhone, onUnavailable])
 
   const account = state.account
   // checkPaid: for things other than rides (e.g. travel tickets), resolves true once paid.
@@ -67,7 +80,7 @@ export default function InstantTransfer({ rideId, amount, paid, onPaid, onUnavai
       const message = err.message || 'We could not create your account number. Please try again.'
       // Paystack has not switched the feature on for EkiMove yet: let the
       // page fall back to paying into EkiMove's own account.
-      if (/not available for your business|not switched on/i.test(message)) {
+      if (/not available for your business|not switched on|phone number/i.test(message)) {
         onUnavailable?.()
         return
       }

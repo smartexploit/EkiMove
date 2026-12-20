@@ -67,26 +67,37 @@ def _json(response: requests.Response) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _send_bulksmsnigeria(to: str, body: str) -> None:
+def _send_bulksmsnigeria(to: str, body: str) -> bool:
+    """Send through BulkSMSNigeria's OTP route. Returns False when BulkSMSNigeria accepted the
+    text but sent it on its ordinary route instead (the sender ID isn't approved for this
+    network's OTP route), because those texts don't reach numbers on Do-Not-Disturb."""
+    url = settings.bulksms_api_url
+    if url.rstrip("/").endswith("/v1/sms/create"):
+        url = "https://www.bulksmsnigeria.com/api/v2/sms"  # the legacy API can't use the OTP route
     response = requests.post(
-        settings.bulksms_api_url,
-        data={
-            "api_token": settings.bulksms_api_token,
-            "from": settings.sms_sender_id[:11],
-            "to": to,
-            "body": body,
-            # 2 = deliver to Do-Not-Disturb numbers through the corporate route.
-            "dnd": "2",
-        },
-        headers={"Accept": "application/json"},
+        url,
+        json={"from": settings.sms_sender_id[:11], "to": to, "body": body, "gateway": settings.bulksms_gateway},
+        headers={"Accept": "application/json", "Authorization": f"Bearer {settings.bulksms_api_token}"},
         timeout=TIMEOUT_SECONDS,
     )
     data = _json(response)
     error = data.get("error")
-    status = str((data.get("data") or {}).get("status") or data.get("status") or "").lower()
-    if response.status_code >= 400 or error or status in ("error", "failed"):
+    if response.status_code >= 400 or error or str(data.get("status") or "").lower() in ("error", "failed"):
         message = (error or {}).get("message") if isinstance(error, dict) else error
         raise MessagingError(str(message or data.get("message") or f"HTTP {response.status_code}"))
+    info = data.get("data") or {}
+    used = str(info.get("gateway_used") or "").lower()
+    skipped = info.get("skipped_recipients") or []
+    on_route = (not used or used in ("otp", "corporate", "direct-corporate")) and not skipped \
+        and not data.get("route_notice") and not info.get("route_notice")
+    if on_route:
+        logger.info("SMS accepted by BulkSMSNigeria on the %s route (message %s)", used or "requested",
+                    info.get("message_id"))
+    else:
+        logger.warning("BulkSMSNigeria didn't use the OTP route for this text (used %s; %s). Codes may not reach "
+                       "numbers on Do-Not-Disturb: check that the sender ID is approved for the OTP route.",
+                       used or "unknown", data.get("route_notice") or info.get("route_notice") or "skipped")
+    return on_route
 
 
 def _send_termii(to: str, body: str) -> None:
@@ -129,7 +140,10 @@ def send_sms(phone: str, body: str) -> None:
             continue
         try:
             if name == "bulksmsnigeria":
-                _send_bulksmsnigeria(to, body)
+                if not _send_bulksmsnigeria(to, body) and _sms_backup() == "termii" and name == provider:
+                    # Sent on BulkSMSNigeria's ordinary route, which DND numbers block: also send through Termii.
+                    _send_termii(to, body)
+                    logger.warning("SMS also sent through Termii because BulkSMSNigeria used its ordinary route")
             else:
                 _send_termii(to, body)
             if name != provider:

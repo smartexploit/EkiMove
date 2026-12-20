@@ -2932,7 +2932,7 @@ def test_virtual_account_is_off_until_paystack_is_configured(client, monkeypatch
     monkeypatch.setattr(settings, "paystack_secret_key", None)
     headers = login(client, "08000000001", "Passenger-Test-Password-1!")
     response = client.get("/api/v1/payments/virtual-account", headers=headers)
-    assert response.json() == {"enabled": False, "account": None}
+    assert response.json() == {"enabled": False, "account": None, "needs_phone": False}
     response = client.post("/api/v1/payments/virtual-account", json={"consent": True}, headers=headers)
     assert response.status_code == 503
     assert client.get("/api/v1/business-info").json()["instant_transfers"] == {"enabled": False}
@@ -4471,16 +4471,39 @@ def test_bulksmsnigeria_request_shape(monkeypatch):
 
         @staticmethod
         def json():
-            return {"data": {"status": "success", "message": "Message Sent"}}
+            return {"status": "success", "code": "BSNG-0000", "message": "Message sent successfully",
+                    "data": {"message_id": "m1", "gateway_used": "otp", "recipients_count": 1}}
 
     monkeypatch.setattr(settings, "sms_provider", "bulksmsnigeria")
     monkeypatch.setattr(settings, "bulksms_api_token", "tok")
+    monkeypatch.setattr(settings, "termii_api_key", None)
     monkeypatch.setattr(messaging_module.requests, "post", lambda url, **kw: calls.append((url, kw)) or Reply())
     messaging_module.send_sms("0803 123 4567", "Your EkiMove code is 123456.")
     url, kw = calls[0]
-    assert url == "https://www.bulksmsnigeria.com/api/v1/sms/create"
-    assert kw["data"] == {"api_token": "tok", "from": "EkiMove", "to": "2348031234567",
-                          "body": "Your EkiMove code is 123456.", "dnd": "2"}
+    # Codes go through the current API on the OTP route, which reaches Do-Not-Disturb numbers.
+    assert url == "https://www.bulksmsnigeria.com/api/v2/sms"
+    assert kw["json"] == {"from": "EkiMove", "to": "2348031234567", "body": "Your EkiMove code is 123456.",
+                          "gateway": "otp"}
+    assert kw["headers"]["Authorization"] == "Bearer tok"
+    # An old BULKSMS_API_URL setting still uses the current API.
+    monkeypatch.setattr(settings, "bulksms_api_url", "https://www.bulksmsnigeria.com/api/v1/sms/create")
+    messaging_module.send_sms("08031234567", "x")
+    assert calls[-1][0] == "https://www.bulksmsnigeria.com/api/v2/sms"
+
+    # Accepted but sent on the ordinary route: with Termii set up too, the code also goes through Termii.
+    class Fallback(Reply):
+        @staticmethod
+        def json():
+            return {"status": "success", "route_notice": "Sender ID not approved on the OTP route",
+                    "data": {"message_id": "m2", "gateway_used": "direct-refund", "requested_gateway": "otp"}}
+
+    sent = []
+    monkeypatch.setattr(settings, "termii_api_key", "tk")
+    monkeypatch.setattr(messaging_module, "_send_termii", lambda to, body: sent.append(to))
+    monkeypatch.setattr(messaging_module.requests, "post", lambda url, **kw: Fallback())
+    messaging_module.send_sms("08031234567", "Your EkiMove code is 123456.")
+    assert sent == ["2348031234567"]
+    monkeypatch.setattr(settings, "termii_api_key", None)
 
     class Refused(Reply):
         @staticmethod
@@ -9883,3 +9906,17 @@ def test_a_failed_email_service_never_blocks_a_booking(client, monkeypatch):
     student = login(client, *PASSENGER_LOGIN)
     dep = _travel_departure(client, admin)
     assert _book(client, student, dep["id"], email="ada@example.com").status_code == 201
+
+
+def test_email_only_passenger_pays_into_ekimove_account_instead_of_being_asked_for_a_phone(client, paystack):
+    """Paystack needs a phone number to open a personal account number. A passenger who signed
+    up with only an email is sent to EkiMove's own account rather than blocked."""
+    response = register(client, email="nophone@example.com")
+    assert response.status_code == 201, response.text
+    headers = {"Authorization": f"Bearer {response.json()['access_token']}"}
+    data = client.get("/api/v1/payments/virtual-account", headers=headers).json()
+    assert data["account"] is None and data["needs_phone"] is True
+    refused = client.post("/api/v1/payments/virtual-account", json={"consent": True}, headers=headers)
+    assert refused.status_code == 409 and "phone number" in refused.json()["detail"]
+    with_phone = login(client, "08000000001", "Passenger-Test-Password-1!")
+    assert client.get("/api/v1/payments/virtual-account", headers=with_phone).json()["needs_phone"] is False

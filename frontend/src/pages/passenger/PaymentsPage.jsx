@@ -400,8 +400,8 @@ export default function PaymentsPage() {
               <>
                 {instantUnavailable && (
                   <Alert tone="info">
-                    Personal account numbers aren't available yet. Please pay into EkiMove's
-                    account below, then add your transfer reference.
+                    Please pay into EkiMove's account below, then add your transfer reference.
+                    Your own account number needs a phone number on your profile.
                   </Alert>
                 )}
                 <BankDetails amount={amountDue} />

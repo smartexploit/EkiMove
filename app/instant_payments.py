@@ -143,7 +143,10 @@ def get_my_virtual_account(
     account = db.scalar(
         select(PassengerVirtualAccount).where(PassengerVirtualAccount.user_id == current_user.id)
     )
-    return {"enabled": instant_transfers_enabled(), "account": _account_result(account)}
+    # Paystack needs a phone number to open a personal account number. Without one, the
+    # passenger pays into EkiMove's own account instead of being asked to add a number first.
+    return {"enabled": instant_transfers_enabled(), "account": _account_result(account),
+            "needs_phone": account is None and not current_user.phone}
 
 
 @router.post("/payments/virtual-account", status_code=201)
@@ -162,6 +165,9 @@ def create_my_virtual_account(
     )
     if existing is not None:
         return {"enabled": True, "account": _account_result(existing)}
+    if not current_user.phone:
+        raise HTTPException(status_code=409, detail="Add your phone number in your profile to get your own account "
+                                                    "number. Until then, you can pay into EkiMove's account.")
 
     names = (current_user.full_name or "").split()
     first_name = names[0] if names else "EkiMove"

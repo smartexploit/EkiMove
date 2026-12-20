@@ -181,7 +181,10 @@ class Settings(BaseSettings):
     sms_provider: str | None = None
     sms_sender_id: str = "EkiMove"
     bulksms_api_token: str | None = None
-    bulksms_api_url: str = "https://www.bulksmsnigeria.com/api/v1/sms/create"
+    # BulkSMSNigeria's current API. Codes go on its OTP route, which reaches Do-Not-Disturb numbers on every
+    # network where the sender ID is approved for it.
+    bulksms_api_url: str = "https://www.bulksmsnigeria.com/api/v2/sms"
+    bulksms_gateway: str = "otp"
     termii_api_key: str | None = None
     termii_base_url: str = "https://api.ng.termii.com"
     # Most code texts sent in any 24 hours (caps cost if sign-up is abused).
