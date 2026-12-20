@@ -189,6 +189,9 @@ class Settings(BaseSettings):
     termii_base_url: str = "https://api.ng.termii.com"
     # Most code texts sent in any 24 hours (caps cost if sign-up is abused).
     sms_daily_limit: int = 300
+    # New passengers give both a phone number and an email. The sign-up code goes to the email;
+    # the phone number is saved straight away (payments and drivers use it) and confirmed later.
+    signup_needs_phone_and_email: bool = True
 
     # Email for codes. "brevo" uses Brevo's web API (works on Render's
     # free plan, which blocks SMTP); "smtp" uses any SMTP server.

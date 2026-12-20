@@ -722,6 +722,10 @@ def register(
             status_code=422,
             detail="Enter your phone number or email address, and your full name",
         )
+    if settings.signup_needs_phone_and_email and not phone:
+        raise HTTPException(status_code=422, detail="Enter your phone number.")
+    if settings.signup_needs_phone_and_email and not email:
+        raise HTTPException(status_code=422, detail="Enter your email address. We'll send your code there.")
     referral_code = (payload.referral_code or "").strip().upper()
     if referral_code and not re.fullmatch(r"[A-Z0-9-]{3,40}", referral_code):
         raise HTTPException(status_code=422, detail="Invite codes use only letters, numbers and hyphens.")

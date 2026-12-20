@@ -29,7 +29,6 @@ export default function RegisterPage() {
     password: '',
     confirmPassword: '',
   })
-  const [method, setMethod] = useState('phone')
   const [options, setOptions] = useState(null)
   const [agree, setAgree] = useState(false)
   const [touched, setTouched] = useState({})
@@ -61,13 +60,9 @@ export default function RegisterPage() {
 
   const problems = {
     full_name: nameProblem(form.full_name),
-    phone: method === 'phone' ? phoneProblem(form.phone) : '',
-    email: method === 'email' ? emailProblem(form.email) : '',
-    password: passwordProblem(form.password, {
-      name: form.full_name,
-      phone: method === 'phone' ? form.phone : '',
-      email: method === 'email' ? form.email : '',
-    }),
+    phone: phoneProblem(form.phone),
+    email: emailProblem(form.email),
+    password: passwordProblem(form.password, { name: form.full_name, phone: form.phone, email: form.email }),
   }
   const showProblem = (name) => (touched[name] && problems[name]) || ''
 
@@ -76,7 +71,7 @@ export default function RegisterPage() {
     setError('')
     setTouched({ full_name: true, phone: true, email: true, password: true })
 
-    const firstBad = ['full_name', method, 'password'].find((name) => problems[name])
+    const firstBad = ['full_name', 'phone', 'email', 'password'].find((name) => problems[name])
     if (firstBad) {
       setError(problems[firstBad])
       document.getElementById(firstBad)?.focus()
@@ -98,8 +93,8 @@ export default function RegisterPage() {
     try {
       await registerPassenger({
         full_name: form.full_name.trim().replace(/\s+/g, ' '),
-        phone: method === 'phone' ? nigerianMobile(form.phone) : '',
-        email: method === 'email' ? form.email.trim().toLowerCase() : '',
+        phone: nigerianMobile(form.phone),
+        email: form.email.trim().toLowerCase(),
         referral_code: form.referral_code,
         password: form.password,
         accept_policies: true,
@@ -146,68 +141,57 @@ export default function RegisterPage() {
           </span>
         </label>
 
-        <div className="field">
-          <span className="field-label" id="signup-with">Sign up with</span>
-          <div className="segmented segmented-block" role="tablist" aria-labelledby="signup-with">
-            {[['phone', 'Phone number'], ['email', 'Email']].map(([value, label]) => (
-              <button key={value} type="button" role="tab" aria-selected={method === value}
-                className={method === value ? 'is-active' : ''} onClick={() => setMethod(value)}>
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
+        <label className="field" htmlFor="phone">
+          <span className="field-label">Phone number</span>
+          <input
+            id="phone"
+            className="input"
+            name="phone"
+            type="tel"
+            inputMode="tel"
+            autoComplete="tel"
+            placeholder="e.g. 0803 123 4567"
+            value={form.phone}
+            onChange={update}
+            onBlur={touch}
+            minLength={10}
+            maxLength={18}
+            aria-invalid={Boolean(showProblem('phone'))}
+            aria-describedby="phone-hint"
+            required
+          />
+          <span id="phone-hint" className={`field-hint ${showProblem('phone') ? 'field-hint-error' : ''}`}>
+            {showProblem('phone') || 'Your driver and payments use this number.'}
+          </span>
+        </label>
 
-        {method === 'phone' ? (
-          <label className="field" htmlFor="phone">
-            <span className="field-label">Phone number</span>
-            <input
-              id="phone"
-              className="input"
-              name="phone"
-              type="tel"
-              inputMode="tel"
-              autoComplete="tel"
-              placeholder="e.g. 0803 123 4567"
-              value={form.phone}
-              onChange={update}
-              onBlur={touch}
-              minLength={10}
-              maxLength={18}
-              aria-invalid={Boolean(showProblem('phone'))}
-              aria-describedby="contact-hint"
-              required
-            />
-          </label>
-        ) : (
-          <label className="field" htmlFor="email">
-            <span className="field-label">Email address</span>
-            <input
-              id="email"
-              className="input"
-              name="email"
-              type="email"
-              inputMode="email"
-              autoComplete="email"
-              autoCapitalize="none"
-              spellCheck={false}
-              placeholder="you@example.com"
-              value={form.email}
-              onChange={update}
-              onBlur={touch}
-              maxLength={254}
-              aria-invalid={Boolean(showProblem('email'))}
-              aria-describedby="contact-hint"
-              required
-            />
-          </label>
-        )}
-        <span className={`field-hint ${showProblem(method) ? 'field-hint-error' : ''}`} id="contact-hint"
-          style={{ marginTop: -8 }} aria-live="polite">
-          {showProblem(method) || ((method === 'phone' ? options?.sms : options?.email)
-            ? `We'll ${method === 'phone' ? 'text' : 'email'} you a 6-digit code to confirm it's yours.`
-            : `You'll sign in with this ${method === 'phone' ? 'number' : 'address'}. You can add the other later in your profile.`)}
-        </span>
+        <label className="field" htmlFor="email">
+          <span className="field-label">Email address</span>
+          <input
+            id="email"
+            className="input"
+            name="email"
+            type="email"
+            inputMode="email"
+            autoComplete="email"
+            autoCapitalize="none"
+            spellCheck={false}
+            placeholder="you@example.com"
+            value={form.email}
+            onChange={update}
+            onBlur={touch}
+            maxLength={254}
+            aria-invalid={Boolean(showProblem('email'))}
+            aria-describedby="email-hint"
+            required
+          />
+          <span id="email-hint" className={`field-hint ${showProblem('email') ? 'field-hint-error' : ''}`}
+            aria-live="polite">
+            {showProblem('email') || (options?.email
+              ? 'We’ll email you a 6-digit code to confirm your account.'
+              : 'You can sign in with your phone number or this email.')}
+          </span>
+        </label>
 
         <div className="field">
           <label className="field-label" htmlFor="password">

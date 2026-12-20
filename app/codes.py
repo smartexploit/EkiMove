@@ -87,10 +87,11 @@ def contact_status(db: Session, user: User) -> dict:
     email_ok = bool(user.email and user.email_verified_at)
     needs = None
     if not is_staff(user) and not (phone_ok or email_ok) and require_contact_verification(db):
-        if user.phone and messaging.sms_configured():
-            needs = "sms"
-        elif user.email and messaging.email_configured():
+        # Email first: it arrives reliably, while texts depend on the networks.
+        if user.email and messaging.email_configured():
             needs = "email"
+        elif user.phone and messaging.sms_configured():
+            needs = "sms"
     return {
         "phone_verified": phone_ok,
         "email_verified": email_ok,
@@ -416,7 +417,9 @@ def start_contact_change(payload: ContactStart, request: Request, current_user: 
         raise HTTPException(status_code=400, detail="Your password isn't right.")
     value = _clean_new_contact(db, current_user, payload.kind, payload.value)
     channel = "sms" if payload.kind == "phone" else "email"
-    if not channel_configured(channel):
+    if not channel_configured(channel) or (payload.kind == "phone" and not current_user.phone):
+        # No way to send a code yet, or adding a first phone number (which payments need): save it
+        # unconfirmed. Replacing a number on the account still needs a code.
         # No way to send a code yet: save it unconfirmed.
         _apply_contact(db, current_user, payload.kind, value, None)
         db.commit()

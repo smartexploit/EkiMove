@@ -146,6 +146,12 @@ def client():
         settings.jwt_secret_key = previous_secret
 
 @pytest.fixture(autouse=True)
+def signup_with_either_contact(monkeypatch):
+    """Most tests sign up with just a phone or just an email."""
+    monkeypatch.setattr(settings, "signup_needs_phone_and_email", False)
+
+
+@pytest.fixture(autouse=True)
 def bypass_redis_rate_limiter_in_tests(monkeypatch):
     import app.rate_limit as rate_limit_module
 
@@ -9950,3 +9956,29 @@ def test_phone_only_account_can_confirm_with_an_email_instead(client, outbox):
         "kind": "email", "value": "late@example.com", "code": last_code(outbox)}, headers=headers)
     assert done.status_code == 200, done.text
     assert client.get("/api/v1/me", headers=headers).json()["contact"]["needs_verification"] is None
+
+
+def test_signup_needs_phone_and_email_and_sends_the_code_by_email(client, outbox, monkeypatch):
+    monkeypatch.setattr(settings, "signup_needs_phone_and_email", True)
+    assert register(client, email="only@example.com").status_code == 422
+    assert register(client, phone="08031116666").status_code == 422
+    response = register(client, phone="08031116666", email="new@example.com")
+    assert response.status_code == 201, response.text
+    headers = {"Authorization": f"Bearer {response.json()['access_token']}"}
+    me = client.get("/api/v1/me", headers=headers).json()
+    assert me["phone"] == "08031116666" and me["contact"]["needs_verification"] == "email"
+    assert all(kind != "sms" for kind, *_ in outbox)  # nothing is texted at sign-up
+
+
+def test_a_first_phone_number_is_saved_without_a_text_code(client, outbox):
+    response = register(client, email="addphone@example.com")
+    headers = {"Authorization": f"Bearer {response.json()['access_token']}"}
+    added = client.post("/api/v1/me/contact/start", json={
+        "kind": "phone", "value": "08031117777", "password": "Email-Signup-Password-1!"}, headers=headers)
+    assert added.status_code == 200 and added.json()["code_sent"] is False
+    assert added.json()["profile"]["phone"] == "08031117777"
+    assert all(kind != "sms" for kind, *_ in outbox)
+    # Replacing it later still needs a code sent to the new number.
+    changed = client.post("/api/v1/me/contact/start", json={
+        "kind": "phone", "value": "08031118888", "password": "Email-Signup-Password-1!"}, headers=headers)
+    assert changed.json()["code_sent"] is True and outbox[-1][0] == "sms"
