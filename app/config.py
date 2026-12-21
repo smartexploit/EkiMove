@@ -15,6 +15,9 @@ class Settings(BaseSettings):
     db_pool_timeout: float = 8.0
     jwt_secret_key: str | None = None
     access_token_expire_minutes: int = 15
+    # Passengers and drivers often switch to other apps (maps, WhatsApp, the bank app) mid-trip,
+    # so their sessions last longer than staff ones. The app renews it while they're using it.
+    member_token_expire_minutes: int = 60
     login_rate_limit_attempts: int = 5
     login_rate_limit_window_seconds: int = 900
     # Failed sign-ins allowed from one IP address in the same window. Higher

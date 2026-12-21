@@ -8,7 +8,6 @@ import {
   clearDevice, describeDevice, getCurrentUser, getDevice, logoutPassenger, setDevicePin, unlockDevice,
 } from '../../services/authService.js'
 import { homePathForRole } from '../../utils/roles.js'
-import { IDLE_MINUTES } from '../../utils/session.js'
 
 function safeReturnPath(value) {
   if (typeof value !== 'string') return null
@@ -22,6 +21,8 @@ const digits = (value) => value.replace(/\D/g, '').slice(0, 6)
  * "Welcome back": a remembered phone signs in with the password or the
  * quick PIN chosen on this phone, instead of the full sign-in form.
  */
+const timeoutMinutes = () => Number(new URLSearchParams(window.location.search).get('after')) || 15
+
 export default function UnlockPage() {
   const navigate = useNavigate()
   const location = useLocation()
@@ -142,7 +143,7 @@ export default function UnlockPage() {
       subheading={`Signed in on this phone as ${device.account || 'your account'}. ${mode === 'pin'
         ? 'Enter your PIN to continue.' : 'Enter your password to continue.'}`}>
       {new URLSearchParams(location.search).get('reason') === 'timeout' && (
-        <Alert tone="info">EkiMove locked after {IDLE_MINUTES} minutes without activity, to keep your account safe.</Alert>
+        <Alert tone="info">EkiMove locked after {timeoutMinutes()} minutes without activity, to keep your account safe.</Alert>
       )}
       <form className="form" onSubmit={unlock}>
         {mode === 'pin' ? (

@@ -2,18 +2,22 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Clock } from 'lucide-react'
 import { refreshSession } from '../services/accountService.js'
-import { logoutPassenger, signInPath, tokenSecondsLeft } from '../services/authService.js'
-import { IDLE_MINUTES } from '../utils/session.js'
+import {
+  getAccessToken, idleMinutes, lastActiveAt, logoutPassenger, markActive, signInPath, tokenAgeSeconds, tokenSecondsLeft,
+} from '../services/authService.js'
 
-const IDLE_MS = IDLE_MINUTES * 60 * 1000
 const WARN_MS = 60 * 1000
-const REFRESH_WHEN_SECONDS_LEFT = 5 * 60
+// Renew the sign-in at most this often while the person is using the app, so it always
+// lasts the full idle time from their last tap, even if they then switch to another app.
+const RENEW_AFTER_SECONDS = 2 * 60
+const SAVE_ACTIVITY_MS = 10 * 1000
 const ACTIVITY_EVENTS = ['pointerdown', 'keydown', 'scroll', 'touchstart']
 
 /**
  * Signs people out of the app (including the installed PWA) after a period
- * of inactivity, with a one-minute warning. While they're active, their
- * session is quietly renewed so they aren't thrown out mid-task.
+ * of inactivity (60 minutes for passengers and drivers, 15 for staff), with a
+ * one-minute warning. While they're active, their session is quietly renewed,
+ * so switching to another app for a while doesn't sign them out.
  */
 export default function SessionTimeout() {
   const navigate = useNavigate()
@@ -22,52 +26,65 @@ export default function SessionTimeout() {
   const [secondsLeft, setSecondsLeft] = useState(null)
 
   const signOut = useCallback(() => {
+    if (!getAccessToken()) return  // already signed out (e.g. by another tab)
     // A remembered phone locks (password or PIN to continue); otherwise sign out.
     const path = signInPath()
+    const minutes = idleMinutes()
     logoutPassenger()
-    navigate(`${path}?reason=timeout`, { replace: true, state: { from: window.location.pathname } })
+    navigate(`${path}?reason=timeout&after=${minutes}`, { replace: true, state: { from: window.location.pathname } })
   }, [navigate])
+
+  const renew = useCallback(() => {
+    if (refreshing.current || tokenAgeSeconds() < RENEW_AFTER_SECONDS || tokenSecondsLeft() === 0) return
+    refreshing.current = true
+    refreshSession().catch(() => {}).finally(() => { refreshing.current = false })
+  }, [])
 
   const stayActive = useCallback(() => {
     lastActivity.current = Date.now()
+    markActive(lastActivity.current)
     setSecondsLeft(null)
-  }, [])
+    renew()
+  }, [renew])
 
   useEffect(() => {
-    lastActivity.current = Date.now()
+    // Carry on from the last tap, even if the phone closed the app in between.
+    lastActivity.current = lastActiveAt() || Date.now()
+    const idleMs = () => idleMinutes() * 60 * 1000
     const onActivity = () => {
+      const now = Date.now()
       // While the warning is showing, only the button keeps the session.
-      if (Date.now() - lastActivity.current < IDLE_MS - WARN_MS) lastActivity.current = Date.now()
+      if (now - lastActivity.current >= idleMs() - WARN_MS) return
+      if (now - lastActivity.current > SAVE_ACTIVITY_MS) markActive(now)
+      lastActivity.current = now
+      renew()
     }
     ACTIVITY_EVENTS.forEach((name) => window.addEventListener(name, onActivity, { passive: true }))
 
     const tick = () => {
+      const limit = idleMs()
       const idle = Date.now() - lastActivity.current
-      if (idle >= IDLE_MS || tokenSecondsLeft() === 0) {
+      if (idle >= limit || tokenSecondsLeft() === 0) {
         signOut()
         return
       }
-      if (idle >= IDLE_MS - WARN_MS) {
-        setSecondsLeft(Math.ceil((IDLE_MS - idle) / 1000))
-        return
-      }
-      setSecondsLeft(null)
-      if (!refreshing.current && tokenSecondsLeft() < REFRESH_WHEN_SECONDS_LEFT) {
-        refreshing.current = true
-        refreshSession().catch(() => {}).finally(() => { refreshing.current = false })
-      }
+      setSecondsLeft(idle >= limit - WARN_MS ? Math.ceil((limit - idle) / 1000) : null)
     }
 
     // Phones pause timers in the background: check as soon as the app returns.
-    const onVisible = () => { if (document.visibilityState === 'visible') tick() }
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') tick()
+      else markActive(lastActivity.current)
+    }
     document.addEventListener('visibilitychange', onVisible)
+    tick()
     const timer = window.setInterval(tick, 1000)
     return () => {
       ACTIVITY_EVENTS.forEach((name) => window.removeEventListener(name, onActivity))
       document.removeEventListener('visibilitychange', onVisible)
       window.clearInterval(timer)
     }
-  }, [signOut])
+  }, [signOut, renew])
 
   if (secondsLeft == null) return null
 

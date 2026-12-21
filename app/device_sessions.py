@@ -23,9 +23,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
-from app.auth import create_access_token, get_current_user, hash_password, verify_password
+from app.auth import create_access_token, get_current_user, hash_password, verify_password, token_minutes
 from app.client_ip import client_ip
-from app.config import settings
 from app.database import get_db
 from app.models import AuditLog, DeviceSession, User
 from app.rate_limit import enforce as enforce_rate_limit
@@ -147,7 +146,7 @@ def unlock(payload: UnlockIn, request: Request, db: Session = Depends(get_db)) -
                             ("PIN." if payload.pin is not None else "password.")))
     db.commit()
     return {"access_token": create_access_token(user), "token_type": "bearer",
-            "expires_in": settings.access_token_expire_minutes * 60, "has_pin": bool(row.pin_hash)}
+            "expires_in": token_minutes(user) * 60, "has_pin": bool(row.pin_hash)}
 
 
 class PinIn(DeviceIn):

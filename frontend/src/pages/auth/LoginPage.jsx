@@ -7,7 +7,6 @@ import {
 } from '../../services/authService.js'
 import AuthLayout from '../../layouts/AuthLayout.jsx'
 import Alert from '../../components/ui/Alert.jsx'
-import { IDLE_MINUTES } from '../../utils/session.js'
 import PasswordInput from '../../components/ui/PasswordInput.jsx'
 import { homePathForRole } from '../../utils/roles.js'
 import ContactMethodField from '../../components/auth/ContactMethodField.jsx'
@@ -19,6 +18,8 @@ function safeReturnPath(value) {
   if (!value.startsWith('/') || value.startsWith('//')) return null
   return value
 }
+
+const timeoutMinutes = () => Number(new URLSearchParams(window.location.search).get('after')) || 15
 
 export default function LoginPage() {
   const navigate = useNavigate()
@@ -67,7 +68,7 @@ export default function LoginPage() {
     >
       {new URLSearchParams(location.search).get('reason') === 'timeout' && (
         <Alert tone="info">
-          You were signed out after {IDLE_MINUTES} minutes without activity, to keep your account safe.
+          You were signed out after {timeoutMinutes()} minutes without activity, to keep your account safe.
           Please sign in again.
         </Alert>
       )}

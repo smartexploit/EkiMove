@@ -555,7 +555,7 @@ def test_login_returns_bearer_token(client):
     body = response.json()
     assert body["access_token"]
     assert body["token_type"] == "bearer"
-    assert body["expires_in"] == settings.access_token_expire_minutes * 60
+    assert body["expires_in"] == settings.member_token_expire_minutes * 60  # a passenger
 
 
 def test_login_rejects_wrong_password(client):
@@ -9998,3 +9998,20 @@ def test_admin_overview_shows_travel_bookings(client, paystack):
     assert travel["balance_to_pay"] == 1 and travel["received_this_week"] == ticket["due_now"]
     assert travel["next_departures"][0]["destination"] == "Akure"
     assert travel["next_departures"][0]["seats_booked"] == 2
+
+
+def test_passenger_and_driver_sessions_last_longer_than_staff(client):
+    import jwt as pyjwt
+
+    def minutes(token):
+        claims = pyjwt.decode(token, options={"verify_signature": False})
+        return (claims["exp"] - claims["iat"]) / 60
+
+    passenger = client.post("/api/v1/auth/login", json={"identifier": PASSENGER_LOGIN[0],
+                                                        "password": PASSENGER_LOGIN[1]}).json()
+    assert minutes(passenger["access_token"]) == 60 and passenger["expires_in"] == 3600
+    admin = client.post("/api/v1/auth/login", json={"identifier": ADMIN_LOGIN[0], "password": ADMIN_LOGIN[1]}).json()
+    assert minutes(admin["access_token"]) == 15
+    renewed = client.post("/api/v1/auth/refresh",
+                          headers={"Authorization": f"Bearer {passenger['access_token']}"}).json()
+    assert minutes(renewed["access_token"]) == 60

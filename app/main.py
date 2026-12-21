@@ -63,6 +63,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
 from app.auth import (
+    token_minutes,
     staff_permissions,
     require_staff,
     create_access_token,
@@ -784,7 +785,7 @@ def register(
 
     return AuthenticatedResponse(
         access_token=token,
-        expires_in=settings.access_token_expire_minutes * 60,
+        expires_in=token_minutes(user) * 60,
         user=current_user_response(user),
     )
 @app.post(
@@ -880,7 +881,7 @@ def login(
     token = create_access_token(user)
     return TokenResponse(
         access_token=token,
-        expires_in=settings.access_token_expire_minutes * 60,
+        expires_in=token_minutes(user) * 60,
         device_token=device_token,
     )
 @app.get(

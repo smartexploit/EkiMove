@@ -1,5 +1,42 @@
 const TOKEN_KEY = 'ekimove_access_token'
 const USER_KEY = 'ekimove_user'
+const ACTIVE_KEY = 'ekimove_last_active'
+
+// Kept in localStorage so the sign-in survives the phone closing the app in the background.
+// The idle limit (SessionTimeout) still signs people out after a while without activity.
+const store = {
+  get(key) {
+    try {
+      return localStorage.getItem(key) ?? sessionStorage.getItem(key)
+    } catch {
+      return null
+    }
+  },
+  set(key, value) {
+    try {
+      localStorage.setItem(key, value)
+    } catch {
+      sessionStorage.setItem(key, value)
+    }
+  },
+  remove(key) {
+    try {
+      localStorage.removeItem(key)
+    } catch { /* storage unavailable */ }
+    try {
+      sessionStorage.removeItem(key)
+    } catch { /* storage unavailable */ }
+  },
+}
+
+/** When the person last tapped, typed or scrolled (survives the app being closed). */
+export function lastActiveAt() {
+  return Number(store.get(ACTIVE_KEY)) || 0
+}
+
+export function markActive(time = Date.now()) {
+  store.set(ACTIVE_KEY, String(time))
+}
 const API_BASE_URL = (
   import.meta.env.VITE_API_BASE_URL || ''
 ).replace(/\/+$/, '')
@@ -92,7 +129,7 @@ export async function getCurrentUser() {
   }
 
   const user = await apiRequest('/api/v1/auth/me')
-  sessionStorage.setItem(USER_KEY, JSON.stringify(user))
+  store.set(USER_KEY, JSON.stringify(user))
   return user
 }
 
@@ -210,12 +247,13 @@ function saveSession(token, user) {
     throw new Error('The server did not return an access token.')
   }
 
-  sessionStorage.setItem(TOKEN_KEY, token)
+  store.set(TOKEN_KEY, token)
+  markActive()
 
   if (user) {
-    sessionStorage.setItem(USER_KEY, JSON.stringify(user))
+    store.set(USER_KEY, JSON.stringify(user))
   } else {
-    sessionStorage.removeItem(USER_KEY)
+    store.remove(USER_KEY)
   }
 }
 
@@ -237,11 +275,11 @@ export const confirmPasswordReset = ({ identifier, code, new_password }) =>
   requestAuth('password-reset/confirm', { identifier: identifier.trim(), code: code.trim(), new_password })
 
 export function getAccessToken() {
-  return sessionStorage.getItem(TOKEN_KEY)
+  return store.get(TOKEN_KEY)
 }
 
 export function getStoredUser() {
-  const value = sessionStorage.getItem(USER_KEY)
+  const value = store.get(USER_KEY)
 
   try {
     return value ? JSON.parse(value) : null
@@ -251,26 +289,44 @@ export function getStoredUser() {
 }
 
 export function logoutPassenger() {
-  sessionStorage.removeItem(TOKEN_KEY)
-  sessionStorage.removeItem(USER_KEY)
+  store.remove(TOKEN_KEY)
+  store.remove(USER_KEY)
+  store.remove(ACTIVE_KEY)
 }
 
 /** Replace the stored token (after a refresh or password change). */
 export function updateAccessToken(token) {
-  if (token) sessionStorage.setItem(TOKEN_KEY, token)
+  if (token) store.set(TOKEN_KEY, token)
+}
+
+function tokenClaims() {
+  const token = getAccessToken()
+  if (!token) return null
+  try {
+    const part = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
+    return JSON.parse(atob(part.padEnd(part.length + ((4 - (part.length % 4)) % 4), '=')))
+  } catch {
+    return null
+  }
 }
 
 /** Seconds until the stored token expires, or 0 if missing/unreadable. */
 export function tokenSecondsLeft() {
-  const token = getAccessToken()
-  if (!token) return 0
-  try {
-    const part = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/')
-    const { exp } = JSON.parse(atob(part.padEnd(part.length + ((4 - (part.length % 4)) % 4), '=')))
-    return Math.max(0, Math.floor(exp - Date.now() / 1000))
-  } catch {
-    return 0
-  }
+  const claims = tokenClaims()
+  return claims?.exp ? Math.max(0, Math.floor(claims.exp - Date.now() / 1000)) : 0
+}
+
+/** Seconds since the stored token was issued (to renew it while the person is active). */
+export function tokenAgeSeconds() {
+  const claims = tokenClaims()
+  return claims?.iat ? Math.max(0, Math.floor(Date.now() / 1000 - claims.iat)) : 0
+}
+
+/** How long this sign-in lasts without activity, in minutes: 60 for passengers and
+ * drivers, 15 for staff (the server decides and puts it in the token). */
+export function idleMinutes() {
+  const claims = tokenClaims()
+  return claims?.exp && claims?.iat ? Math.max(1, Math.round((claims.exp - claims.iat) / 60)) : 15
 }
 
 /** Fetch a protected image (e.g. an ID photo) and return an object URL. */

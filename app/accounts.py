@@ -26,8 +26,7 @@ from app.contacts import ContactError, clean_email, clean_name, email_taken, pas
 from app.rate_limit import enforce as enforce_rate_limit
 from app.messaging import email_configured
 from app.device_sessions import forget_all
-from app.auth import create_access_token, get_current_user, hash_password, require_super_admin, verify_password, require_staff
-from app.config import settings
+from app.auth import create_access_token, get_current_user, hash_password, require_super_admin, verify_password, require_staff, token_minutes
 from app.database import get_db
 from app.earnings import driver_balance
 from app.models import (
@@ -215,14 +214,14 @@ def change_my_password(
     # Tokens are bound to the password, so other devices are signed out;
     # this one gets a fresh token.
     return {"access_token": create_access_token(current_user), "token_type": "bearer",
-            "expires_in": settings.access_token_expire_minutes * 60}
+            "expires_in": token_minutes(current_user) * 60}
 
 
 @router.post("/auth/refresh", tags=["authentication"])
 def refresh_session(current_user: User = Depends(get_current_user)) -> dict:
     """Swap a still-valid token for a fresh one (used while the person is active)."""
     return {"access_token": create_access_token(current_user), "token_type": "bearer",
-            "expires_in": settings.access_token_expire_minutes * 60}
+            "expires_in": token_minutes(current_user) * 60}
 
 
 # --------------------------------------------------------------------------

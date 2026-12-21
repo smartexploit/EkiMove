@@ -41,6 +41,16 @@ def _password_fingerprint(password_hash: str) -> str:
     return hashlib.sha256(password_hash.encode("utf-8")).hexdigest()
 
 
+MEMBER_ROLES = ("passenger", "driver")
+
+
+def token_minutes(user: User) -> int:
+    """How long a sign-in lasts without activity: longer for passengers and drivers than staff."""
+    if user.role in MEMBER_ROLES:
+        return max(settings.member_token_expire_minutes, settings.access_token_expire_minutes)
+    return settings.access_token_expire_minutes
+
+
 def create_access_token(user: User) -> str:
     """Create a short-lived JWT bound to the account's current password hash."""
     if not settings.jwt_secret_key:
@@ -50,7 +60,7 @@ def create_access_token(user: User) -> str:
         raise RuntimeError("Cannot issue a token without a password hash")
 
     now = datetime.now(timezone.utc)
-    expires_at = now + timedelta(minutes=settings.access_token_expire_minutes)
+    expires_at = now + timedelta(minutes=token_minutes(user))
 
     return jwt.encode(
         {
