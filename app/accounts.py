@@ -40,6 +40,7 @@ from app.models import (
     Incident,
     PassengerVerification,
     Payment,
+    PrivateRequest,
     PromoCode,
     PushSubscription,
     SavedPlace,
@@ -47,6 +48,8 @@ from app.models import (
     RideRequest,
     SupportMessage,
     SupportThread,
+    TravelBooking,
+    TravelDeparture,
     User,
     Vehicle,
 )
@@ -472,6 +475,54 @@ def admin_reset_password(user_id: int, payload: AccountAction, db: Session = Dep
 # --------------------------------------------------------------------------
 
 
+def _travel_overview(db: Session, today: datetime, week: datetime) -> dict:
+    """Holiday travel at a glance: bookings, money and the next departures."""
+    held = ("reserved", "paid")  # a seat is held once at least the deposit is paid
+    now = datetime.now(timezone.utc)
+
+    def count(query) -> int:
+        return db.scalar(query) or 0
+
+    upcoming = (select(TravelBooking, TravelDeparture)
+                .join(TravelDeparture, TravelBooking.departure_id == TravelDeparture.id)
+                .where(TravelBooking.status.in_(held), TravelDeparture.departs_at >= now,
+                       TravelDeparture.status.in_(("open", "closed"))))
+    rows = db.execute(upcoming).all()
+    received_week = db.scalar(select(func.coalesce(func.sum(TravelBooking.amount_paid), 0))
+                              .where(TravelBooking.status.in_(held), TravelBooking.created_at >= week))
+
+    seats_by_departure: dict[int, int] = {}
+    for booking, departure in rows:
+        seats_by_departure[departure.id] = seats_by_departure.get(departure.id, 0) + booking.seats
+    next_departures = []
+    for departure in db.scalars(select(TravelDeparture).where(
+            TravelDeparture.id.in_(seats_by_departure)).order_by(TravelDeparture.departs_at).limit(6)).all() \
+            if seats_by_departure else []:
+        next_departures.append({
+            "id": departure.id, "origin": departure.origin, "destination": departure.destination,
+            "departs_at": _iso(departure.departs_at), "seats_booked": seats_by_departure[departure.id],
+            "seats_total": departure.seats_total,
+            "private": bool(departure.private_route_id or departure.private_request_id
+                            or any(b.trip_type == "private" for b, d in rows if d.id == departure.id)),
+        })
+
+    return {
+        "booked_today": count(select(func.count(TravelBooking.id)).where(
+            TravelBooking.status.in_(held), TravelBooking.created_at >= today)),
+        "upcoming_bookings": len(rows),
+        "upcoming_seats": sum(booking.seats for booking, _ in rows),
+        "upcoming_private": sum(1 for booking, _ in rows if booking.trip_type == "private"),
+        "balance_to_pay": sum(1 for booking, _ in rows if booking.status == "reserved"),
+        "awaiting_payment": count(select(func.count(TravelBooking.id)).where(
+            TravelBooking.status == "awaiting_payment")),
+        "refunds_due": count(select(func.count(TravelBooking.id)).where(TravelBooking.refund_status == "due")),
+        "private_requests_open": count(select(func.count(PrivateRequest.id)).where(
+            PrivateRequest.status.in_(("open", "offered")))),
+        "received_this_week": str(Decimal(received_week or 0).quantize(Decimal("0.01"))),
+        "next_departures": next_departures,
+    }
+
+
 @router.get("/admin/overview")
 def admin_overview(db: Session = Depends(get_db), _admin: User = Depends(require_staff())) -> dict:
     now_local = datetime.now(LAGOS)
@@ -506,6 +557,8 @@ def admin_overview(db: Session = Depends(get_db), _admin: User = Depends(require
             query = query.where(SupportMessage.created_at > thread.staff_last_read_at)
         if count(query):
             unread_support += 1
+
+    travel = _travel_overview(db, today, week)
 
     actors = {}
     activity = []
@@ -550,6 +603,7 @@ def admin_overview(db: Session = Depends(get_db), _admin: User = Depends(require
             "commission_today": str(Decimal(commission_today or 0).quantize(Decimal("0.01"))),
             "fares_this_week": str(Decimal(fares_week or 0).quantize(Decimal("0.01"))),
         },
+        "travel": travel,
         "safety": {
             "open_incidents": count(select(func.count(Incident.id)).where(Incident.status != "resolved")),
         },

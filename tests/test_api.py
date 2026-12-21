@@ -9982,3 +9982,19 @@ def test_a_first_phone_number_is_saved_without_a_text_code(client, outbox):
     changed = client.post("/api/v1/me/contact/start", json={
         "kind": "phone", "value": "08031118888", "password": "Email-Signup-Password-1!"}, headers=headers)
     assert changed.json()["code_sent"] is True and outbox[-1][0] == "sms"
+
+
+def test_admin_overview_shows_travel_bookings(client, paystack):
+    admin = login(client, *ADMIN_LOGIN)
+    student = login(client, *PASSENGER_LOGIN)
+    _create_virtual_account(client, student)
+    dep = _travel_departure(client, admin, destination="Akure", drop_off="Akure park")
+    ticket = _book(client, student, dep["id"], seats=2, option="deposit").json()["booking"]
+    travel = client.get("/api/v1/admin/overview", headers=admin).json()["travel"]
+    assert travel["awaiting_payment"] == 1 and travel["upcoming_bookings"] == 0
+    assert _signed_webhook(client, _deposit_event(paystack, "ovw-1", ticket["due_now"])).json() == {"status": "matched"}
+    travel = client.get("/api/v1/admin/overview", headers=admin).json()["travel"]
+    assert travel["booked_today"] == 1 and travel["upcoming_bookings"] == 1 and travel["upcoming_seats"] == 2
+    assert travel["balance_to_pay"] == 1 and travel["received_this_week"] == ticket["due_now"]
+    assert travel["next_departures"][0]["destination"] == "Akure"
+    assert travel["next_departures"][0]["seats_booked"] == 2

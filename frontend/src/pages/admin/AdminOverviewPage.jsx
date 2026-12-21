@@ -33,6 +33,16 @@ const ACTION_LABELS = {
   'settings.updated': 'Booking rules changed',
   'profile.updated': 'Profile updated',
   'password.changed': 'Password changed',
+  'travel.booked': 'Travel seat booked',
+  'travel.payment': 'Travel payment received',
+  'travel.cancelled': 'Travel booking cancelled',
+  'travel.checked_in': 'Traveller checked in',
+  'travel.refund_paid': 'Travel refund sent',
+  'travel.departure_created': 'Travel departure added',
+  'travel.departure_updated': 'Travel departure changed',
+  'travel.private_request_created': 'Private trip request',
+  'travel.driver_on_way': 'Driver on the way to pickup',
+  'travel.sos_reported': 'Travel SOS reported',
 }
 
 function Stat({ label, value, note, to, tone }) {
@@ -103,6 +113,9 @@ export default function AdminOverviewPage() {
                 <Stat label="Driver payouts open" value={data.money.payouts_open} to={link('/admin/earnings')} tone="alert" />
                 <Stat label="Open safety incidents" value={data.safety.open_incidents} to={link('/admin/incidents')} tone="alert" />
                 <Stat label="Drivers to verify" value={data.people.drivers_pending} to={link('/admin/drivers')} tone="alert" />
+                {data.travel && (
+                  <Stat label="Travel refunds to send" value={data.travel.refunds_due} to={link('/admin/travel')} tone="alert" />
+                )}
               </div>
             </section>
 
@@ -119,6 +132,38 @@ export default function AdminOverviewPage() {
                 <Stat label="Fares, last 7 days" value={naira(data.money.fares_this_week)} />
               </div>
             </section>
+
+            {data.travel && (
+              <section className="stack stack-sm" aria-labelledby="travel-title">
+                <h2 id="travel-title" className="section-title">Holiday travel</h2>
+                <div className="stat-grid">
+                  <Stat label="Booked today" value={data.travel.booked_today} to={link('/admin/travel')} />
+                  <Stat label="Upcoming bookings" value={data.travel.upcoming_bookings}
+                    note={`${data.travel.upcoming_seats} seat${data.travel.upcoming_seats === 1 ? '' : 's'}`
+                      + ` · ${data.travel.upcoming_private} private`} to={link('/admin/travel')} />
+                  <Stat label="Deposit paid, balance due" value={data.travel.balance_to_pay} to={link('/admin/travel')} />
+                  <Stat label="Waiting for payment" value={data.travel.awaiting_payment} to={link('/admin/travel')} />
+                  <Stat label="Private trip chats open" value={data.travel.private_requests_open} to={link('/admin/travel')} />
+                  <Stat label="Travel money, last 7 days" value={naira(data.travel.received_this_week)} />
+                </div>
+                {data.travel.next_departures.length > 0 && (
+                  <ul className="list-card" style={{ margin: 0, padding: 0, listStyle: 'none' }}
+                    aria-label="Next departures with bookings">
+                    {data.travel.next_departures.map((dep) => (
+                      <li className="list-item" key={dep.id}>
+                        <div className="list-item-main">
+                          <p className="list-item-title">{dep.origin} to {dep.destination}{dep.private ? ' · Private' : ''}</p>
+                          <p className="list-item-meta">{formatDateTime(dep.departs_at)}</p>
+                        </div>
+                        <span className="small" style={{ flexShrink: 0 }}>
+                          <strong>{dep.seats_booked}</strong> of {dep.seats_total} seats
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </section>
+            )}
 
             <section className="stack stack-sm" aria-labelledby="people-title">
               <h2 id="people-title" className="section-title">People</h2>
