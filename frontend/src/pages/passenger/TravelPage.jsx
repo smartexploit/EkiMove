@@ -224,7 +224,7 @@ function BookingForm({ departure, user, company, onBooked, onClose, hire = null 
         </fieldset>
       )}
       {isHome && (
-        <PlaceField label="Pickup address and a landmark" placeholder="e.g. 12 Ajilosun Street, blue gate opposite First Bank"
+        <PlaceField label="Address or landmark" placeholder="e.g. 12 Ajilosun Street, blue gate opposite First Bank"
           address={address} onAddress={setAddress} pin={pin} onPin={setPin} center={ADO_EKITI} end="pickup" allowHere
           departureId={departure.id} />
       )}
@@ -252,7 +252,7 @@ function BookingForm({ departure, user, company, onBooked, onClose, hire = null 
         </fieldset>
       )}
       {isAway && (
-        <PlaceField label={`Drop-off address in ${departure.destination} and a landmark`}
+        <PlaceField label={`Drop-off address or landmark in ${departure.destination}`}
           placeholder="e.g. 5 Allen Avenue, Ikeja, beside the bank" address={awayAddress} onAddress={setAwayAddress}
           pin={awayPin} onPin={setAwayPin} end="dropoff" departureId={hire ? null : departure.id} routeId={hire?.route_id}
           center={{ latitude: departure.drop_off_latitude, longitude: departure.drop_off_longitude }} />
@@ -655,7 +655,7 @@ function ChangePickup({ ticket, onChanged }) {
   return (
     <form className="stack stack-sm" onSubmit={save}>
       <Alert tone="error">{error}</Alert>
-      <PlaceField label="Pickup address and a landmark" placeholder="e.g. 12 Ajilosun Street, blue gate opposite First Bank"
+      <PlaceField label="Address or landmark" placeholder="e.g. 12 Ajilosun Street, blue gate opposite First Bank"
         address={address} onAddress={setAddress} pin={pin} onPin={setPin} center={ADO_EKITI} end="pickup" allowHere />
       <div className="row">
         <button type="submit" className="btn btn-primary btn-sm" disabled={busy}>{busy ? 'Saving…' : 'Save address'}</button>

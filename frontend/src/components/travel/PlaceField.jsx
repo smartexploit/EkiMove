@@ -45,23 +45,27 @@ export default function PlaceField({
       return
     }
     setState('Finding your location…')
-    navigator.geolocation.getCurrentPosition(
-      (position) => {
-        onPin({ latitude: position.coords.latitude, longitude: position.coords.longitude })
-        setState('')
-      },
-      () => setState('Location is off for EkiMove. Search or tap the map instead.'),
-      { enableHighAccuracy: true, timeout: 20000, maximumAge: 30000 },
-    )
+    let placed = false
+    const place = (position) => {
+      placed = true
+      onPin({ latitude: position.coords.latitude, longitude: position.coords.longitude })
+      setState('')
+    }
+    // A quick fix first (often instant), then a sharper GPS reading replaces it when it comes.
+    navigator.geolocation.getCurrentPosition(place, () => {}, { enableHighAccuracy: false, timeout: 8000, maximumAge: 120000 })
+    navigator.geolocation.getCurrentPosition(place, () => {
+      if (!placed) setState('Location is off for EkiMove. Turn it on, or search or tap the map instead.')
+    }, { enableHighAccuracy: true, timeout: 20000, maximumAge: 0 })
   }
 
   return (
     <div className="stack stack-sm place-field">
       {onAddress ? (
         <label className="field">
-          <span className="field-label">{label}</span>
-          <textarea className="input" rows={2} required minLength={8} maxLength={200} value={address}
+          <span className="field-label">{label} <span className="muted">(optional)</span></span>
+          <textarea className="input" rows={2} maxLength={200} value={address}
             onChange={(event) => onAddress(event.target.value)} placeholder={placeholder} />
+          <span className="field-hint">The pin is enough. You can also chat or call your driver in the app.</span>
         </label>
       ) : label && <span className="field-label">{label}</span>}
       <div className="place-search">

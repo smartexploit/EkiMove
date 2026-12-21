@@ -10072,3 +10072,20 @@ def test_shared_seats_on_any_day_group_into_one_trip_the_admin_can_assign(client
         booking.status, booking.amount_paid = "paid", booking.amount_total
         db.commit()
     assert client.get("/api/v1/admin/overview", headers=admin).json()["travel"]["needs_car"] == 1
+
+
+def test_a_home_pickup_needs_only_a_pin_not_a_written_address(client, sent_emails):
+    admin = login(client, *ADMIN_LOGIN)
+    car_id = _travel_vehicle(client, "car", "EKT-PIN-01", 4)
+    dep = client.post("/api/v1/admin/travel/departures", headers=admin, json={
+        "origin": "Ado-Ekiti", "pickup_spot": "Fajuyi Park", "destination": "Akure", "seats_total": 4,
+        "price_per_seat": "6000", "private_price": "22000", "deposit_percent": 30, "departs_at": "2099-12-21T06:30",
+        "driver_id": _driver_id(client), "vehicle_id": car_id, "home_pickup_fee": "1500"}).json()
+    student = login(client, *PASSENGER_LOGIN)
+    here = {"pickup_mode": "home", "pickup_latitude": 7.6300, "pickup_longitude": 5.2200}
+    no_pin = _book(client, student, dep["id"], trip_type="private", pickup_mode="home")
+    assert no_pin.status_code == 422 and "Pin your pickup" in no_pin.json()["detail"]
+    booked = _book(client, student, dep["id"], trip_type="private", **here)
+    assert booked.status_code == 201, booked.text
+    ticket = booked.json()["booking"]
+    assert ticket["pickup_address"] == "Pinned on the map" and ticket["pickup_map_url"]

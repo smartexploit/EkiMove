@@ -675,11 +675,13 @@ def book_seats(payload: BookingIn, current_user: User = Depends(get_current_user
     return {"booking": booking_view(db, booking, dep), "payment": _payment_options()}
 
 
+PINNED_ONLY = "Pinned on the map"
+
+
 def _clean_place(address: str | None, lat: float | None, lng: float | None, what: str) -> tuple:
-    clean = clean_pickup_address(address)
-    if clean is None or len(clean) < 8:
-        raise HTTPException(status_code=422, detail=f"Give your {what} address and a landmark, so the driver "
-                                                    "can find it.")
+    # The pin is what the driver navigates to; a written address or landmark is optional (the
+    # passenger and driver can also chat and call in the app).
+    clean = clean_pickup_address(address) or PINNED_ONLY
     if lat is None or lng is None:
         raise HTTPException(status_code=422, detail=f"Pin your {what} on the map, so we can work out the price "
                                                     "and the driver gets directions.")
@@ -789,7 +791,7 @@ def search_places(q: str = Query(min_length=3, max_length=120), departure_id: in
 
 class PickupChangeIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    pickup_address: str = Field(max_length=200)
+    pickup_address: str | None = Field(default=None, max_length=200)
     pickup_latitude: float | None = Field(default=None, ge=-90, le=90)
     pickup_longitude: float | None = Field(default=None, ge=-180, le=180)
 
@@ -1544,7 +1546,8 @@ def driver_on_my_way(booking_id: int, current_user: User = Depends(get_current_u
         booking.driver_on_way_at = _now()
         _audit(db, current_user.id, "travel.driver_on_way", "travel_booking", booking.id, "Driver on the way to pickup.")
         _notify(db, booking.user_id, "Your driver is on the way",
-                f"Your EkiMove driver is coming to {booking.pickup_address}. Follow the car on your ticket, and "
+                f"Your EkiMove driver is coming to {'your pinned location' if booking.pickup_address in (None, PINNED_ONLY) else booking.pickup_address}. "
+                "Follow the car on your ticket, and "
                 "have your trip code ready.")
     db.commit()
     return _manifest_row(db, booking, False)

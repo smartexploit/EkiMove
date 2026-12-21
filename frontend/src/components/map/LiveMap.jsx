@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState } from 'react'
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react'
 import { getMapConfig } from '../../services/tripService.js'
 
 const LeafletMap = lazy(() => import('./LeafletMap.jsx'))
@@ -36,10 +36,14 @@ export default function LiveMap(props) {
     }
   }, [])
 
+  // A travel map can open on another city (a home drop-off in Lagos, say). Kept the same object
+  // while the centre doesn't change, so the map isn't rebuilt (and its pin lost) on every update.
+  const lat = props.center?.latitude
+  const lng = props.center?.longitude
+  const shown = useMemo(() => (config && Number.isFinite(lat) && Number.isFinite(lng)
+    ? { ...config, center: { latitude: lat, longitude: lng } } : config), [config, lat, lng])
   const placeholder = <div className="live-map" style={{ height: props.height || 280 }} aria-hidden="true" />
   if (!config) return placeholder
-  // A travel map can open on another city (a home drop-off in Lagos, say).
-  const shown = props.center ? { ...config, center: props.center } : config
   const google = config.provider === 'google' && config.google_key && !googleFailed
   return (
     <Suspense fallback={placeholder}>

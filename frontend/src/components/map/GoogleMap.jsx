@@ -69,7 +69,8 @@ export default function GoogleMap({ config, markers = [], trail = [], height = 2
   const fitted = useRef(false)
   const pickRef = useRef(onPick)
   const failRef = useRef(onFail)
-  const [ready, setReady] = useState(false)
+  // Counts map builds, so markers are drawn again on a rebuilt map.
+  const [ready, setReady] = useState(0)
 
   useEffect(() => {
     pickRef.current = onPick
@@ -97,7 +98,8 @@ export default function GoogleMap({ config, markers = [], trail = [], height = 2
       map.current.addListener('click', (event) => {
         if (event.latLng) pickRef.current?.({ lat: event.latLng.lat(), lng: event.latLng.lng() })
       })
-      setReady(true)
+      fitted.current = false
+      setReady((n) => n + 1)
     }).catch(fail)
     return () => {
       active = false
