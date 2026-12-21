@@ -14,6 +14,9 @@ export const getPrivateRoutes = () => apiRequest('/api/v1/travel/private-routes'
 export const checkPrivateCar = (routeId, departsAt) =>
   apiRequest(`/api/v1/travel/private-routes/${routeId}/check?departs_at=${encodeURIComponent(departsAt)}`)
 export const bookPrivateCar = (body) => post('/api/v1/travel/private-bookings', body)
+export const checkSharedDay = (routeId, day, seats = 1) =>
+  apiRequest(`/api/v1/travel/shared-routes/${routeId}/check?date=${encodeURIComponent(day)}&seats=${seats}`)
+export const bookSharedSeats = (body) => post('/api/v1/travel/shared-bookings', body)
 export const getAdminPrivateRoutes = () => apiRequest('/api/v1/admin/travel/private-routes')
 export const saveAdminPrivateRoute = (id, body) => (id ? put(`/api/v1/admin/travel/private-routes/${id}`, body)
   : post('/api/v1/admin/travel/private-routes', body))

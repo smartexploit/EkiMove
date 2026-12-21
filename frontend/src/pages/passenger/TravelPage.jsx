@@ -14,7 +14,7 @@ import LazyMap from '../../components/map/LazyMap.jsx'
 import { whenVisible } from '../../utils/whenVisible.js'
 import { getStoredUser } from '../../services/authService.js'
 import {
-  acceptRequestOffer, bookPrivateCar, bookSeats, cancelPrivateRequest, cancelTicket, changeTicketPickup, checkPrivateCar,
+  acceptRequestOffer, bookPrivateCar, bookSeats, bookSharedSeats, checkSharedDay, cancelPrivateRequest, cancelTicket, changeTicketPickup, checkPrivateCar,
   createPrivateRequest, getDepartures, getMessageDrivers, getMyPrivateRequests, getPrivateRoutes, getRequestOffer, postQuote,
   sendRequestMessage, getMyTickets, shareBusTrip, stopSharingBusTrip,
   startTicketCard, verifyTicketCard,
@@ -149,6 +149,11 @@ function BookingForm({ departure, user, company, onBooked, onClose, hire = null 
         data = await acceptRequestOffer(hire.request_id, {
           seats: s1, traveller_names: tn, payment_option: po, matric_number: mn, kin_phone: kp, share_with_school: sw, email: em,
         })
+      } else if (hire?.date) {
+        const seatFields = { ...fields }
+        delete seatFields.pickup_mode
+        delete seatFields.dropoff_mode
+        data = await bookSharedSeats({ route_id: hire.route_id, date: hire.date, ...seatFields })
       } else if (hire) {
         data = await bookPrivateCar({ route_id: hire.route_id, departs_at: hire.departs_at, ...fields })
       } else {
@@ -843,6 +848,94 @@ function PrivateHire({ user, company, onBooked }) {
   )
 }
 
+/** Time of day in Nigerian time, e.g. "8:30 AM". */
+function clockTime(hhmm) {
+  const [h, m] = (hhmm || '07:00').split(':').map(Number)
+  return `${((h + 11) % 12) + 1}:${String(m).padStart(2, '0')} ${h < 12 ? 'AM' : 'PM'}`
+}
+
+/** Shared seats on any day the passenger picks: they join (or start) that day's shared trip. */
+function SharedAnyDay({ data, user, company, onBooked }) {
+  const [routeId, setRouteId] = useState(null)
+  const [day, setDay] = useState('')
+  const [check, setCheck] = useState({ state: 'idle', departure: null, joining: false, error: '' })
+  useEffect(() => {
+    if (!routeId || !day) return undefined
+    let live = true
+    const timer = window.setTimeout(() => {
+      setCheck({ state: 'checking', departure: null, joining: false, error: '' })
+      checkSharedDay(routeId, day)
+        .then((res) => live && setCheck({ state: res.available ? 'open' : 'full', departure: res.departure,
+          joining: res.joining, error: '' }))
+        .catch((err) => live && setCheck({ state: 'error', departure: null, joining: false, error: err.message || 'Could not check.' }))
+    }, 300)
+    return () => {
+      live = false
+      window.clearTimeout(timer)
+    }
+  }, [routeId, day])
+  const routes = (data?.routes || []).filter((r) => r.seat_price != null)
+  if (!data?.shared_enabled || routes.length === 0) return null
+  const route = routes.find((r) => r.id === routeId)
+  return (
+    <section className="stack private-hire" aria-labelledby="shared-day-title">
+      <h2 id="shared-day-title" className="section-title title-with-icon"><Users size={20} aria-hidden="true" /> Book a shared seat on any day</h2>
+      <p className="muted">Pay only for your seat. Choose where you’re going and the day you want to travel.</p>
+      <div className="hire-routes" role="group" aria-label="Where are you going?">
+        {routes.map((r) => (
+          <button key={r.id} type="button" className="hire-route" aria-pressed={routeId === r.id} onClick={() => setRouteId(r.id)}>
+            <span className="muted small">From {r.origin} to</span>
+            <span className="hire-dest">{r.destination}</span>
+            <span className="money">{naira(r.seat_price)}</span>
+            <span className="muted small">per seat</span>
+          </button>
+        ))}
+      </div>
+      {route && (
+        <label className="field">
+          <span className="field-label">Which day do you want to travel?</span>
+          <input className="input" type="date" min={localMin(0).slice(0, 10)} value={day}
+            onChange={(event) => setDay(event.target.value)} />
+          <span className="field-hint">Leaves about {clockTime(route.shared_time)} from {route.pickup_spot}.</span>
+        </label>
+      )}
+      {route && day && (
+        <div role="status">
+          {check.state === 'checking' && <p className="muted small">Checking seats…</p>}
+          {check.state === 'full' && <Alert tone="warning">Seats for that day aren’t available. Try another day, or call EkiMove.</Alert>}
+          {check.state === 'error' && <Alert tone="error">{check.error}</Alert>}
+        </div>
+      )}
+      {route && day && check.state === 'open' && check.departure && (
+        <article className="card stack">
+          <p className="small"><strong>{route.origin} to {route.destination}</strong> · {travelTime(check.departure.departs_at)}
+            {' '}· {check.departure.seats_left} seat{check.departure.seats_left === 1 ? '' : 's'} left</p>
+          <p className="muted small">
+            {check.joining ? 'You’ll join other passengers already booked for this day. ' : ''}
+            EkiMove confirms your verified driver and car before the trip. If the time has to change, we’ll tell you
+            straight away, and you can cancel for a refund if it doesn’t suit you.
+          </p>
+          <BookingForm key={`${routeId}-${day}-${check.departure.id}`} departure={check.departure} user={user} company={company}
+            hire={{ route_id: routeId, date: day }}
+            onClose={() => setDay('')} onBooked={() => { setDay(''); setRouteId(null); onBooked() }} />
+        </article>
+      )}
+    </section>
+  )
+}
+
+function SharedDayLoader(props) {
+  const [data, setData] = useState(null)
+  useEffect(() => {
+    let live = true
+    getPrivateRoutes().then((d) => live && setData(d)).catch(() => {})
+    return () => {
+      live = false
+    }
+  }, [])
+  return <SharedAnyDay data={data} {...props} />
+}
+
 const STATUS_LABEL = { open: 'Waiting for the driver', offered: 'Offer received', booked: 'Booked', declined: 'Declined', cancelled: 'Cancelled' }
 
 function RequestCard({ request, user, company, onChanged }) {
@@ -1073,6 +1166,9 @@ export default function TravelPage() {
             {current.map((t) => <TicketCard key={t.id} ticket={t} payment={tickets.payment} onChanged={load} />)}
           </section>
         )}
+
+        <SharedDayLoader user={user} company={departures.company}
+          onBooked={() => { load(); window.scrollTo({ top: 0, behavior: 'smooth' }) }} />
 
         <PrivateHire user={user} company={departures.company} onBooked={() => { load(); window.scrollTo({ top: 0, behavior: 'smooth' }) }} />
 

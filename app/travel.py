@@ -427,6 +427,7 @@ def departure_view(db: Session, dep: TravelDeparture, now: datetime | None = Non
         "sell_seats": dep.sell_seats,
         "private_route_id": dep.private_route_id,
         "private_request_id": dep.private_request_id,
+        "shared_route_id": dep.shared_route_id,
         "shared_available": shared_available,
         "private_price": str(_money(dep.private_price)) if private_ok else None,
         "private_deposit": str(private_deposit(dep)) if private_ok else None,

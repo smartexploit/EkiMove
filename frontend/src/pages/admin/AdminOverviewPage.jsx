@@ -114,7 +114,10 @@ export default function AdminOverviewPage() {
                 <Stat label="Open safety incidents" value={data.safety.open_incidents} to={link('/admin/incidents')} tone="alert" />
                 <Stat label="Drivers to verify" value={data.people.drivers_pending} to={link('/admin/drivers')} tone="alert" />
                 {data.travel && (
-                  <Stat label="Travel refunds to send" value={data.travel.refunds_due} to={link('/admin/travel')} tone="alert" />
+                  <>
+                    <Stat label="Shared trips needing a car" value={data.travel.needs_car ?? 0} to={link('/admin/travel')} tone="alert" />
+                    <Stat label="Travel refunds to send" value={data.travel.refunds_due} to={link('/admin/travel')} tone="alert" />
+                  </>
                 )}
               </div>
             </section>

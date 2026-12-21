@@ -380,6 +380,10 @@ function DepartureCard({ dep, onOpen, onEdit, onChanged }) {
         ? <p className="small muted">Private trip agreed in the app chat between the passenger and the driver.</p>
         : dep.private_route_id
         ? <p className="small muted">Private hire booked by a passenger for their own time.</p>
+        : dep.shared_route_id
+        ? (dep.driver_id
+          ? <p className="small muted">Shared trip passengers booked for this day.</p>
+          : <Alert tone="warning">Shared trip passengers booked for this day. Choose the car and driver with Edit. If you change the time, passengers are told.</Alert>)
         : !dep.sell_seats && <p className="small muted">Private trip only: single seats aren’t sold on this car.</p>}
       {dep.paused && <Alert tone="warning">Hidden from passengers: the way this trip is booked is switched off above.</Alert>}
       {Number(dep.refunds_due) > 0 && <Alert tone="warning">Refunds to send: {naira(dep.refunds_due)}</Alert>}
@@ -632,7 +636,8 @@ function Report() {
 }
 
 const ROUTE_EMPTY = {
-  origin: 'Ado-Ekiti', pickup_spot: 'Fajuyi Park', destination: '', drop_off: '', price: '', deposit_percent: 30,
+  origin: 'Ado-Ekiti', pickup_spot: 'Fajuyi Park', destination: '', drop_off: '', price: '', seat_price: '', shared_time: '07:00',
+  deposit_percent: 30,
   balance_due_hours: 0, refund_cutoff_hours: 24, home_pickup_fee: '1500', home_pickup_per_km: '250', home_pickup_max_km: 40,
   drop_off_latitude: '', drop_off_longitude: '', home_dropoff_fee: '', home_dropoff_per_km: '250', home_dropoff_max_km: 30,
   notes: '', is_active: true,
@@ -661,6 +666,7 @@ function RouteForm({ initial, onSaved, onCancel }) {
     try {
       onSaved(await saveAdminPrivateRoute(initial?.id, {
         ...form, price: String(form.price), drop_off: form.drop_off || null, notes: form.notes || null,
+        seat_price: money(form.seat_price), shared_time: form.shared_time || '07:00',
         deposit_percent: Number(form.deposit_percent), balance_due_hours: Number(form.balance_due_hours),
         refund_cutoff_hours: Number(form.refund_cutoff_hours),
         home_pickup_fee: money(form.home_pickup_fee), home_pickup_per_km: money(form.home_pickup_per_km),
@@ -677,7 +683,7 @@ function RouteForm({ initial, onSaved, onCancel }) {
   }
   return (
     <form className="card stack" onSubmit={submit}>
-      <h2 className="section-title">{initial ? 'Edit private route' : 'New private route'}</h2>
+      <h2 className="section-title">{initial ? 'Edit route' : 'New route'}</h2>
       <datalist id="private-cities">{CITIES.map((c) => <option key={c} value={c} />)}</datalist>
       <Alert tone="error">{error}</Alert>
       <div className="form-grid-2">
@@ -693,6 +699,15 @@ function RouteForm({ initial, onSaved, onCancel }) {
       <label className="field"><span className="field-label">Whole-car price (₦)</span>
         <input className="input" type="number" min="0" step="500" required value={form.price} onChange={set('price')} placeholder="66000" />
         <span className="field-hint">The same price for any car in the pool. Up to 4 passengers.</span></label>
+      <div className="form-grid-2">
+        <label className="field"><span className="field-label">Shared seat price (₦)</span>
+          <input className="input" type="number" min="0" step="50" value={form.seat_price} onChange={set('seat_price')}
+            placeholder="Empty = private cars only" />
+          <span className="field-hint">Passengers can book a seat on any day. Their trip shows under Departures for you to give it a car.</span></label>
+        <label className="field"><span className="field-label">Usual shared departure time</span>
+          <input className="input" type="time" step="900" value={form.shared_time} onChange={set('shared_time')} />
+          <span className="field-hint">You can change a day’s time later. Passengers are told.</span></label>
+      </div>
       <div className="form-grid-2">
         <label className="field"><span className="field-label">Home pickup fee in Ado-Ekiti (₦)</span>
           <input className="input" type="number" min="0" step="50" value={form.home_pickup_fee} onChange={set('home_pickup_fee')} placeholder="Empty = pickup point only" /></label>
@@ -820,7 +835,8 @@ function PrivateCars({ drivers }) {
   }
   return (
     <div className="stack">
-      <p className="muted">Passengers choose a route, a day and a time (at least 6 hours ahead). The app gives the trip to a car in the pool that is free then, taking turns fairly. Each hire then shows under Departures like any trip.</p>
+      <p className="muted">Private car: passengers choose a route, a day and a time (at least 6 hours ahead). The app gives the trip to a car in the pool that is free then, taking turns fairly.</p>
+      <p className="muted">Shared seats: passengers choose a route and any day. Everyone going that day shares one trip (a second one starts when it’s full). Both show under Departures, where you can see the passengers and change the car or time.</p>
       <Alert tone="error">{error}</Alert>
       <section className="card stack">
         <div className="row row-between"><h2 className="section-title">Routes and prices</h2>
@@ -829,7 +845,8 @@ function PrivateCars({ drivers }) {
         {(routes || []).map((r) => (
           <div key={r.id} className="row row-between private-row">
             <div>
-              <strong>{r.origin} → {r.destination}</strong> · {naira(r.price)}
+              <strong>{r.origin} → {r.destination}</strong> · {naira(r.price)} whole car
+              {r.seat_price != null ? ` · ${naira(r.seat_price)} a seat, any day (about ${r.shared_time})` : ''}
               <p className="muted small">
                 {r.home_pickup_fee ? `Home pickup ${naira(r.home_pickup_fee)}` : 'Pickup point only'}
                 {r.home_dropoff_fee ? ` · home drop-off ${naira(r.home_dropoff_fee)}` : ' · drop-off point only'}
@@ -907,7 +924,7 @@ export default function AdminTravelPage() {
       <div className="stack">
         <div className="filter-pills" role="group" aria-label="Travel desk">
           <button type="button" className="pill" aria-pressed={tab === 'departures'} onClick={() => { setTab('departures'); setOpenId(null) }}>Departures</button>
-          <button type="button" className="pill" aria-pressed={tab === 'private'} onClick={() => { setTab('private'); setOpenId(null) }}>Private cars</button>
+          <button type="button" className="pill" aria-pressed={tab === 'private'} onClick={() => { setTab('private'); setOpenId(null) }}>Routes and cars</button>
           <button type="button" className="pill" aria-pressed={tab === 'report'} onClick={() => setTab('report')}>School report</button>
         </div>
         <Alert tone="error">{error}</Alert>

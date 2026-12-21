@@ -515,6 +515,9 @@ def _travel_overview(db: Session, today: datetime, week: datetime) -> dict:
         "awaiting_payment": count(select(func.count(TravelBooking.id)).where(
             TravelBooking.status == "awaiting_payment")),
         "refunds_due": count(select(func.count(TravelBooking.id)).where(TravelBooking.refund_status == "due")),
+        # Shared trips passengers started on a day they picked, still without a car and driver.
+        "needs_car": len({departure.id for _, departure in rows
+                          if departure.shared_route_id and departure.vehicle_id is None}),
         "private_requests_open": count(select(func.count(PrivateRequest.id)).where(
             PrivateRequest.status.in_(("open", "offered")))),
         "received_this_week": str(Decimal(received_week or 0).quantize(Decimal("0.01"))),

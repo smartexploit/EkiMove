@@ -1,13 +1,17 @@
-"""Private car hire at the passenger's own time.
+"""Private car hire, and shared seats, at the passenger's own day.
 
 Admin sets the routes (one whole-car price each) and a pool of cars. A passenger picks a route, a date and a
 time at least six hours ahead; the app gives the trip to a car in the pool that is free then. Behind the scenes
 each hire becomes a one-car departure with a private booking, so tickets, payments, the driver's trip page,
 check-in and payouts all work as they do for scheduled trips.
+
+Shared seats work the same way on any day: each route has a seat price and a usual departure time. The first
+passenger to pick a day starts that day's shared trip (no car yet); later passengers for that day join it until
+it's full, then a second trip starts. EkiMove assigns the car and can move the time (passengers are told).
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -39,6 +43,8 @@ def route_view(route: PrivateRoute) -> dict:
         "destination": route.destination, "drop_off": route.drop_off,
         "drop_off_latitude": route.drop_off_latitude, "drop_off_longitude": route.drop_off_longitude,
         "price": str(m(route.price)), "deposit_percent": route.deposit_percent,
+        "seat_price": None if route.seat_price is None else str(m(route.seat_price)),
+        "shared_time": route.shared_time or "07:00",
         "balance_due_hours": route.balance_due_hours, "refund_cutoff_hours": route.refund_cutoff_hours,
         "home_pickup_fee": None if route.home_pickup_fee is None else str(m(route.home_pickup_fee)),
         "home_pickup_per_km": None if route.home_pickup_per_km is None else str(m(route.home_pickup_per_km)),
@@ -63,6 +69,37 @@ def template(route: PrivateRoute, departs_at: datetime) -> TravelDeparture:
         home_dropoff_per_km=route.home_dropoff_per_km, home_dropoff_max_km=route.home_dropoff_max_km,
         notes=route.notes, status="open", private_route_id=route.id,
     )
+
+
+def shared_when(route: PrivateRoute, day: date) -> datetime:
+    """The route's usual departure time on this day, Nigerian time."""
+    hour, minute = (int(x) for x in (route.shared_time or "07:00").split(":"))
+    return datetime.combine(day, time(hour, minute), tzinfo=travel.LAGOS).astimezone(timezone.utc)
+
+
+def shared_template(route: PrivateRoute, departs_at: datetime) -> TravelDeparture:
+    """A shared trip on this route on a day a passenger picked: sold by the seat, car assigned later."""
+    return TravelDeparture(
+        origin=route.origin, pickup_spot=route.pickup_spot, destination=route.destination, drop_off=route.drop_off,
+        departs_at=departs_at, seats_total=HIRE_SEATS, price_per_seat=route.seat_price, private_price=None,
+        sell_seats=True, allow_deposit=route.deposit_percent > 0, deposit_percent=max(10, route.deposit_percent),
+        balance_due_hours=route.balance_due_hours, refund_cutoff_hours=route.refund_cutoff_hours,
+        drop_off_latitude=route.drop_off_latitude, drop_off_longitude=route.drop_off_longitude,
+        notes=route.notes, status="open", shared_route_id=route.id,
+    )
+
+
+def shared_trip_on(db: Session, route: PrivateRoute, day: date, seats: int) -> TravelDeparture | None:
+    """That day's shared trip on this route with room for these seats, if one has started."""
+    start = datetime.combine(day, time(0, 0), tzinfo=travel.LAGOS).astimezone(timezone.utc)
+    trips = db.scalars(select(TravelDeparture).where(
+        TravelDeparture.shared_route_id == route.id, TravelDeparture.status == "open",
+        TravelDeparture.departs_at >= start, TravelDeparture.departs_at < start + timedelta(days=1))
+        .order_by(TravelDeparture.departs_at, TravelDeparture.id)).all()
+    for dep in trips:
+        if dep.seats_total - travel.seats_taken(db, dep.id) >= seats:
+            return dep
+    return None
 
 
 def _check_time(departs_at: datetime) -> None:
@@ -125,7 +162,73 @@ def private_routes(db: Session = Depends(get_db)) -> dict:
     routes = db.scalars(select(PrivateRoute).where(PrivateRoute.is_active.is_(True))
                         .order_by(PrivateRoute.destination)).all()
     return {"enabled": bool(options["private"] and routes and pool(db)),
+            "shared_enabled": bool(options["shared"] and any(r.seat_price is not None for r in routes)),
             "routes": [route_view(r) for r in routes], "min_notice_hours": int(MIN_NOTICE.total_seconds() // 3600)}
+
+
+def _shared_route(db: Session, route_id: int) -> PrivateRoute:
+    route = _route(db, route_id)
+    if route.seat_price is None:
+        raise HTTPException(status_code=404, detail="Shared seats aren't sold on this route. Book a private car.")
+    return route
+
+
+def _shared_day(route: PrivateRoute, day: date) -> datetime:
+    when = shared_when(route, day)
+    now = travel._now()
+    if when < now + MIN_NOTICE:
+        raise HTTPException(status_code=422, detail="That day's trip leaves too soon to book here. Choose a later "
+                                                    "day, or pick a trip from the list below.")
+    if when > now + MAX_AHEAD:
+        raise HTTPException(status_code=422, detail="Shared seats can be booked up to 60 days ahead.")
+    return when
+
+
+@router.get("/travel/shared-routes/{route_id}/check")
+def check_shared(route_id: int, day: date = Query(alias="date"), seats: int = Query(default=1, ge=1, le=HIRE_SEATS),
+                 db: Session = Depends(get_db)) -> dict:
+    """The shared trip for this route on this day, as the booking form shows it."""
+    route = _shared_route(db, route_id)
+    when = _shared_day(route, day)
+    dep = shared_trip_on(db, route, day, seats)
+    view = travel.departure_view(db, dep) if dep else travel.departure_view(db, shared_template(route, when))
+    if dep is None:
+        view.update(id=f"share-{route.id}-{day.isoformat()}")
+    view["shared_route_id"] = route.id
+    available = bool(travel.travel_options(db)["shared"] and view["shared_available"])
+    return {"available": available, "joining": dep is not None, "departure": view}
+
+
+class SharedBookingIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    route_id: int
+    day: date = Field(alias="date")
+    seats: int = Field(ge=1, le=HIRE_SEATS)
+    traveller_names: list[str] = Field(min_length=1, max_length=HIRE_SEATS)
+    payment_option: str = "full"
+    matric_number: str | None = Field(default=None, max_length=40)
+    kin_phone: str | None = Field(default=None, max_length=20)
+    share_with_school: bool = False
+    email: str | None = Field(default=None, max_length=254)
+
+
+@router.post("/travel/shared-bookings", status_code=201)
+def book_shared(payload: SharedBookingIn, current_user: User = Depends(get_current_user),
+                db: Session = Depends(get_db)) -> dict:
+    route = _shared_route(db, payload.route_id)
+    when = _shared_day(route, payload.day)
+    if not travel.travel_options(db)["shared"]:
+        raise HTTPException(status_code=409, detail="Shared seats aren't available right now.")
+    # One booking at a time per route, so two passengers don't each start a trip for the same day.
+    db.execute(select(PrivateRoute.id).where(PrivateRoute.id == route.id).with_for_update())
+    dep = shared_trip_on(db, route, payload.day, payload.seats)
+    if dep is None:
+        dep = shared_template(route, when)
+        dep.created_by_user_id = current_user.id
+        db.add(dep)
+        db.flush()
+    data = payload.model_dump(exclude={"route_id", "day"})
+    return travel.book_seats(travel.BookingIn(departure_id=dep.id, trip_type="shared", **data), current_user, db)
 
 
 @router.get("/travel/private-routes/{route_id}/check")
@@ -201,7 +304,8 @@ def cancel_empty_hires(db: Session) -> bool:
     """A hire whose booking expired or was cancelled frees its car: close the empty trip."""
     changed = False
     empty = db.scalars(select(TravelDeparture).where(
-        TravelDeparture.private_route_id.is_not(None) | TravelDeparture.private_request_id.is_not(None),
+        TravelDeparture.private_route_id.is_not(None) | TravelDeparture.private_request_id.is_not(None)
+        | TravelDeparture.shared_route_id.is_not(None),
                                                      TravelDeparture.status.in_(("open", "closed")))).all()
     for dep in empty:
         # A trip being created right now has no booking yet: only close ones whose bookings all ended.
@@ -225,6 +329,9 @@ class PrivateRouteIn(BaseModel):
     drop_off_latitude: float | None = Field(default=None, ge=-90, le=90)
     drop_off_longitude: float | None = Field(default=None, ge=-180, le=180)
     price: Decimal = Field(ge=0, le=5_000_000)
+    # Shared seats on any day: the price of one seat (empty = private cars only) and the usual time.
+    seat_price: Decimal | None = Field(default=None, ge=0, le=1_000_000)
+    shared_time: str = Field(default="07:00", pattern=r"^([01]\d|2[0-3]):[0-5]\d$")
     deposit_percent: int = Field(default=30, ge=0, le=100)
     balance_due_hours: int = Field(default=0, ge=0, le=168)
     refund_cutoff_hours: int = Field(default=24, ge=0, le=336)

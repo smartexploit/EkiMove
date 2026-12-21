@@ -989,6 +989,9 @@ class PrivateRoute(Base):
     drop_off_latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     drop_off_longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
     price: Mapped[Decimal] = mapped_column(Numeric(12, 2))
+    # Shared seats on any day the passenger picks (None = not offered), leaving at the usual time (HH:MM).
+    seat_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
+    shared_time: Mapped[str] = mapped_column(String(5), default="07:00", server_default="07:00")
     deposit_percent: Mapped[int] = mapped_column(Integer, default=30, server_default="30")
     balance_due_hours: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     refund_cutoff_hours: Mapped[int] = mapped_column(Integer, default=24, server_default="24")
@@ -1104,6 +1107,8 @@ class TravelDeparture(Base):
                                                          nullable=True)
     # Set when a passenger and a driver agreed this trip in the app chat (a private request).
     private_request_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    # A shared trip a passenger started by picking a day on this route; EkiMove assigns the car.
+    shared_route_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     created_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     departed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

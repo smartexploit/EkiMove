@@ -10015,3 +10015,60 @@ def test_passenger_and_driver_sessions_last_longer_than_staff(client):
     renewed = client.post("/api/v1/auth/refresh",
                           headers={"Authorization": f"Bearer {passenger['access_token']}"}).json()
     assert minutes(renewed["access_token"]) == 60
+
+
+def test_shared_seats_on_any_day_group_into_one_trip_the_admin_can_assign(client):
+    from datetime import date as _date, datetime as _dt, timedelta as _td
+    from zoneinfo import ZoneInfo
+
+    admin = login(client, *ADMIN_LOGIN)
+    route = client.post("/api/v1/admin/travel/private-routes", headers=admin, json={
+        "pickup_spot": "Fajuyi Park", "destination": "Osogbo", "drop_off": "Old Garage", "price": "45000",
+        "seat_price": "12000", "shared_time": "08:30", "deposit_percent": 30})
+    assert route.status_code == 201, route.text
+    route = route.json()
+    assert route["seat_price"] == "12000.00" and route["shared_time"] == "08:30"
+    assert client.get("/api/v1/travel/private-routes").json()["shared_enabled"] is True
+
+    wednesday = (_dt.now(ZoneInfo("Africa/Lagos")).date() + _td(days=2)).isoformat()
+    yesterday = (_dt.now(ZoneInfo("Africa/Lagos")).date() - _td(days=1)).isoformat()
+    assert client.get(f"/api/v1/travel/shared-routes/{route['id']}/check",
+                      params={"date": yesterday}).status_code == 422
+    check = client.get(f"/api/v1/travel/shared-routes/{route['id']}/check", params={"date": wednesday}).json()
+    assert check["available"] is True and check["joining"] is False
+    assert check["departure"]["price_per_seat"] == "12000.00" and check["departure"]["seats_left"] == 4
+
+    first = login(client, *PASSENGER_LOGIN)
+    second = login(client, "08000000002", "Second-Test-Password-2!")
+
+    def book(headers, seats):
+        return client.post("/api/v1/travel/shared-bookings", headers=headers, json={
+            "route_id": route["id"], "date": wednesday, "seats": seats,
+            "traveller_names": [f"Traveller {i + 1}" for i in range(seats)], "payment_option": "full"})
+
+    one = book(first, 3)
+    assert one.status_code == 201, one.text
+    ticket = one.json()["booking"]
+    assert ticket["amount_total"] == "36000.00" and ticket["trip_type"] == "shared"
+    two = book(second, 1)  # joins the same day's trip
+    assert two.status_code == 201, two.text
+    assert two.json()["booking"]["departure"]["id"] == ticket["departure"]["id"]
+    three = book(second, 2)  # no room left: a second trip starts for that day
+    assert three.status_code == 201, three.text
+    assert three.json()["booking"]["departure"]["id"] != ticket["departure"]["id"]
+    leaves = _dt.fromisoformat(ticket["departure"]["departs_at"]).astimezone(ZoneInfo("Africa/Lagos"))
+    assert (leaves.hour, leaves.minute) == (8, 30) and leaves.date() == _date.fromisoformat(wednesday)
+
+    # Other passengers can see and join it from the trip list; EkiMove sees it under Departures.
+    listed = client.get("/api/v1/travel/departures").json()["departures"]
+    assert any(d["id"] == three.json()["booking"]["departure"]["id"] and d["seats_left"] == 2 for d in listed)
+    deps = client.get("/api/v1/admin/travel/departures", headers=admin).json()
+    started = [d for d in deps if d["shared_route_id"] == route["id"]]
+    assert len(started) == 2 and all(d["driver_id"] is None for d in started)
+
+    # Once paid, the overview flags the trip as needing a car.
+    with session_for(client) as db:
+        booking = db.get(TravelBooking, ticket["id"])
+        booking.status, booking.amount_paid = "paid", booking.amount_total
+        db.commit()
+    assert client.get("/api/v1/admin/overview", headers=admin).json()["travel"]["needs_car"] == 1
