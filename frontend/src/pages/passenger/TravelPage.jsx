@@ -9,6 +9,7 @@ import Alert from '../../components/ui/Alert.jsx'
 import CopyButton from '../../components/ui/CopyButton.jsx'
 import StatusBadge from '../../components/ui/StatusBadge.jsx'
 import InstantTransfer from '../../components/payments/InstantTransfer.jsx'
+import PayTabs from '../../components/payments/PayTabs.jsx'
 import SOSButton from '../../components/SOSButton.jsx'
 import LazyMap from '../../components/map/LazyMap.jsx'
 import { whenVisible } from '../../utils/whenVisible.js'
@@ -507,6 +508,12 @@ function PaystackPay({ ticket }) {
 
 function PayPanel({ ticket, payment, onPaid }) {
   const [method, setMethod] = useState('transfer')
+  if (payment.paystack && payment.instant) {
+    return (
+      <PayTabs paystack={<PaystackPay ticket={ticket} />}
+        account={(off) => <AccountPay ticket={ticket} onPaid={onPaid} onUnavailable={off} />} />
+    )
+  }
   if (payment.paystack) return <PaystackPay ticket={ticket} />
   if (!payment.card) return <TransferPay ticket={ticket} payment={payment} onPaid={onPaid} />
   return (
@@ -521,6 +528,20 @@ function PayPanel({ ticket, payment, onPaid }) {
         ? <CardPay ticket={ticket} onPaid={onPaid} />
         : <TransferPay ticket={ticket} payment={payment} onPaid={onPaid} />}
     </div>
+  )
+}
+
+function AccountPay({ ticket, onPaid, onUnavailable }) {
+  const checkPaid = useCallback(
+    () => getMyTickets().then((data) => {
+      const now = data.bookings.find((b) => b.id === ticket.id)
+      return Boolean(now && now.amount_paid !== ticket.amount_paid)
+    }),
+    [ticket.id, ticket.amount_paid],
+  )
+  return (
+    <InstantTransfer amount={ticket.due_now} checkPaid={checkPaid} onPaid={onPaid}
+      paidText="Payment received. Your ticket is updated." onUnavailable={onUnavailable} />
   )
 }
 

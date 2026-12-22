@@ -8,6 +8,7 @@ import StatusBadge from '../../components/ui/StatusBadge.jsx'
 import SupportContacts from '../../components/SupportContacts.jsx'
 import CopyButton from '../../components/ui/CopyButton.jsx'
 import InstantTransfer from '../../components/payments/InstantTransfer.jsx'
+import PayTabs from '../../components/payments/PayTabs.jsx'
 import useBusinessInfo from '../../hooks/useBusinessInfo.js'
 import { apiRequest } from '../../services/authService.js'
 import {
@@ -428,10 +429,21 @@ export default function PaymentsPage() {
               </Select>
             </label>
 
-            {paystackOn ? (
-              <PaystackRidePay rideId={effectiveRideId ? Number(effectiveRideId) : null} amount={amountDue}
-                payment={currentPayment || (isPaid ? { status: 'confirmed' } : null)} onPayment={setPayment} />
-            ) : (<>
+            {paystackOn ? (() => {
+              const paystackPanel = (
+                <PaystackRidePay rideId={effectiveRideId ? Number(effectiveRideId) : null} amount={amountDue}
+                  payment={currentPayment || (isPaid ? { status: 'confirmed' } : null)} onPayment={setPayment} />
+              )
+              const settled = isPaid || (currentPayment?.method === 'bank_transfer'
+                && currentPayment?.status === 'awaiting_confirmation')
+              if (!instantOn || !effectiveRideId || settled) return paystackPanel
+              return (
+                <PayTabs paystack={paystackPanel} account={(off) => (
+                  <InstantTransfer rideId={Number(effectiveRideId)} amount={amountDue} paid={isPaid}
+                    onPaid={handleInstantPaid} onUnavailable={off} />
+                )} />
+              )
+            })() : (<>
             {cardOn && (
             <fieldset className="choice-list">
               <legend className="choice-legend">Payment method</legend>
@@ -668,7 +680,9 @@ export default function PaymentsPage() {
 
             <Alert tone="warning">
               {paystackOn
-                ? "Only pay through the Paystack button on this page. EkiMove marks your ride paid after checking with Paystack, never from a screenshot."
+                ? instantOn
+                  ? "Only pay to your own EkiMove account number or through Paystack on this page. Your ride is marked paid when the money arrives, never from a screenshot."
+                  : "Only pay through the Paystack button on this page. EkiMove marks your ride paid after checking with Paystack, never from a screenshot."
                 : currentPayment?.method === 'interswitch' || method === 'interswitch'
                 ? "A checkout success message isn't proof of payment. EkiMove confirms it only after checking with Interswitch."
                 : instantOn

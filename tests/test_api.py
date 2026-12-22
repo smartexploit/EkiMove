@@ -10386,8 +10386,13 @@ def test_car_hire_is_booked_first_paid_with_paystack_after_a_driver_accepts_then
     booking_id, dep_id = body["booking"]["id"], body["hire"]["departure_id"]
     # Nothing to pay before a driver accepts, and the ticket shows no bank details.
     tickets = client.get("/api/v1/travel/bookings", headers=passenger).json()
-    assert tickets["payment"] == {"paystack": True, "instant": False, "bank": None, "card": False}
+    # Paystack and the passenger's own account number; never EkiMove's manual bank details.
+    assert tickets["payment"] == {"paystack": True, "instant": True, "bank": None, "card": False}
     assert client.post(f"/api/v1/travel/bookings/{booking_id}/paystack", headers=passenger).status_code == 409
+    # A transfer to their account number isn't put towards a hire no driver has accepted yet.
+    _create_virtual_account(client, passenger)
+    early = _signed_webhook(client, _deposit_event(paystack, "T-hire-early", Decimal("30000")))
+    assert early.json() == {"status": "unmatched"}
     assert "once a driver accepts" in sent_emails[-1]["text"] and sent_emails[-1]["attachments"]
     # The hold doesn't lapse while drivers are being asked.
     with session_for(client) as db:

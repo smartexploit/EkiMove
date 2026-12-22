@@ -330,7 +330,13 @@ def match_deposit(db: Session, deposit) -> TravelBooking | None:
     amount = _money(deposit.amount)
     for booking in bookings:
         dep = db.get(TravelDeparture, booking.departure_id)
-        if dep is None or dep.status not in ("open", "closed"):
+        if dep is None:
+            continue
+        if dep.hire_hours:
+            # A car hire is paid only once a driver has accepted it (extra time can be paid on the road).
+            if dep.hire_status != "accepted" or dep.status not in ("open", "closed", "departed"):
+                continue
+        elif dep.status not in ("open", "closed"):
             continue
         if amount in (due_now(booking), balance(booking)) and amount > 0:
             apply_payment(db, booking, amount, "bank_transfer", f"{deposit.provider}:{deposit.reference}", None)
@@ -535,8 +541,9 @@ def _payment_options() -> dict:
     from app.instant_payments import paystack_configured  # avoid an import cycle
 
     if paystack_configured():
-        # Paystack's checkout handles every payment (card, transfer, USSD): no manual bank details.
-        return {"paystack": True, "instant": False, "bank": None, "card": False}
+        # Paystack's checkout (card, transfer, USSD), and the passenger's own account number
+        # when that's switched on. Never EkiMove's manual bank details.
+        return {"paystack": True, "instant": instant_transfers_enabled(), "bank": None, "card": False}
     return {"paystack": False, "instant": instant_transfers_enabled(), "bank": bank, "card": card_payments_enabled()}
 
 
