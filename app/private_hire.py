@@ -305,7 +305,7 @@ def cancel_empty_hires(db: Session) -> bool:
     changed = False
     empty = db.scalars(select(TravelDeparture).where(
         TravelDeparture.private_route_id.is_not(None) | TravelDeparture.private_request_id.is_not(None)
-        | TravelDeparture.shared_route_id.is_not(None),
+        | TravelDeparture.shared_route_id.is_not(None) | TravelDeparture.hire_hours.is_not(None),
                                                      TravelDeparture.status.in_(("open", "closed")))).all()
     for dep in empty:
         # A trip being created right now has no booking yet: only close ones whose bookings all ended.

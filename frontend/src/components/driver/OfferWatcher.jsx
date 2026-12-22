@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 import { BellRing, MapPin, Navigation } from 'lucide-react'
 import Alert from '../ui/Alert.jsx'
 import {
@@ -9,6 +9,7 @@ import {
   getCurrentOffer,
   shareLocation,
 } from '../../services/dispatchService.js'
+import { getHireOffers } from '../../services/travelService.js'
 import { formatNaira } from '../../utils/format.js'
 import { vehicleLabel } from '../../utils/vehicles.js'
 import { playTone, unlockAudio } from '../../utils/callTones.js'
@@ -55,6 +56,17 @@ export default function OfferWatcher() {
   const [location, setLocation] = useState('unknown')
   const lastOfferId = useRef(null)
   const [fullSeconds, setFullSeconds] = useState(30)
+  const [hireOffers, setHireOffers] = useState(0)
+
+  // Car-by-the-hour requests: checked once a minute (they give 15 minutes to answer), separately from
+  // the ride-offer check that runs every few seconds.
+  useEffect(() => {
+    let live = true
+    const check = () => getHireOffers().then((list) => live && setHireOffers(list.length)).catch(() => {})
+    check()
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') check() }, 60000)
+    return () => { live = false; window.clearInterval(timer) }
+  }, [])
 
   // Poll for offers while the page is visible. The server says how soon to
   // check again: every few seconds while online, much less often while offline.
@@ -215,6 +227,16 @@ export default function OfferWatcher() {
   return (
     <>
       {error && <Alert tone="warning">{error}</Alert>}
+      {hireOffers > 0 && (
+        <Link to="/driver/travel" className="card row row-between hire-offer-banner">
+          <span className="row" style={{ gap: 10, flexWrap: 'nowrap' }}>
+            <BellRing size={20} aria-hidden="true" />
+            <span><strong>Car hire request waiting</strong><br />
+              <span className="small">Accept or decline it in Travel trips before the time runs out.</span></span>
+          </span>
+          <span aria-hidden="true">→</span>
+        </Link>
+      )}
       {online && location === 'off' && (
         <p className="location-note">
           <MapPin size={16} aria-hidden="true" /> Turn on location for EkiMove to get trips near you first.

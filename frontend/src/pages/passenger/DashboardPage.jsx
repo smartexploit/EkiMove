@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useOutletContext } from 'react-router-dom'
-import { ArrowRight, Bus, Gift, LifeBuoy, Package, MessageCircle, Route, Truck, UserRound, Wallet } from 'lucide-react'
+import { ArrowRight, Bus, Clock, Gift, LifeBuoy, Package, MessageCircle, Route, Truck, UserRound, Wallet } from 'lucide-react'
 import VehicleIcon from '../../components/ui/VehicleIcon.jsx'
 import useBookingRules from '../../hooks/useBookingRules.js'
 import useSupportUnread from '../../hooks/useSupportUnread.js'
@@ -57,6 +57,11 @@ export default function DashboardPage() {
               <span className="ride-pick-sub">
                 {motorcycleMax >= 2 ? '1 passenger, 2nd at extra cost' : '1 passenger'}
               </span>
+            </Link>
+            <Link className="ride-pick" to="/hire">
+              <span className="ride-pick-icon"><Clock size={24} aria-hidden="true" /></span>
+              <span className="ride-pick-title">Car by the hour</span>
+              <span className="ride-pick-sub">A car and driver, 2 hours to a full day</span>
             </Link>
             <Link className="ride-pick" to="/move-a-load">
               <span className="ride-pick-icon"><Truck size={24} aria-hidden="true" /></span>

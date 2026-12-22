@@ -11,6 +11,7 @@ import {
   getAdminPrivateRequests, getAdminPrivateRoutes, getManifest, setAdminPrivateDriver,
   getTravelOptions, saveAdminPrivateRoute, setAdminPrivateCar, setTravelOptions, getTravelReport, markTravelRefundPaid,
   messageTravellers, recordTravelPayment, setDepartureStatus, updateDeparture,
+  getAdminHire, saveHireSettings, setHireDriver,
 } from '../../services/travelService.js'
 import { formatNaira } from '../../utils/format.js'
 import { travelTime } from '../../utils/travel.js'
@@ -380,6 +381,8 @@ function DepartureCard({ dep, onOpen, onEdit, onChanged }) {
         ? <p className="small muted">Private trip agreed in the app chat between the passenger and the driver.</p>
         : dep.private_route_id
         ? <p className="small muted">Private hire booked by a passenger for their own time.</p>
+        : dep.hire_hours
+        ? <p className="small muted">Car by the hour: {dep.hire_hours} hours. {HIRE_STATUS[dep.hire_status] || ''}</p>
         : dep.shared_route_id
         ? (dep.driver_id
           ? <p className="small muted">Shared trip passengers booked for this day.</p>
@@ -887,6 +890,100 @@ function PrivateCars({ drivers }) {
   )
 }
 
+const HIRE_STATUS = {
+  searching: 'Finding a driver', offered: 'Waiting for a driver to answer', accepted: 'Driver confirmed',
+  no_driver: 'No driver could take it (refund due)', cancelled: 'Cancelled', done: 'Finished',
+}
+
+/** Car by the hour: the price rules, which drivers get hires, and the latest hires. */
+function HourlyHire() {
+  const [data, setData] = useState(null)
+  const [form, setForm] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const load = useCallback(() => getAdminHire().then((d) => { setData(d); setForm((f) => f || d.settings) })
+    .catch((err) => setError(err.message || 'Could not load car hire.')), [])
+  useEffect(() => { load() }, [load])
+  const set = (key, number = true) => (e) => setForm((f) => ({ ...f, [key]: number ? Number(e.target.value) : e.target.checked }))
+  async function save(event) {
+    event.preventDefault()
+    setBusy(true); setError(''); setNotice('')
+    try {
+      const saved = await saveHireSettings(form)
+      setForm(saved); setNotice('Saved.')
+    } catch (err) {
+      setError(err.message || 'Could not save. Only a super admin can change car hire prices.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  async function toggle(d) {
+    try {
+      await setHireDriver(d.driver_id, !d.listed)
+      load()
+    } catch (err) {
+      setError(err.message || 'Could not update the driver.')
+    }
+  }
+  if (!data || !form) return <Alert tone="error">{error}</Alert>
+  const listed = data.drivers.filter((d) => d.listed).length
+  return (
+    <div className="stack">
+      <Alert tone="error">{error}</Alert>
+      <Alert tone="success">{notice}</Alert>
+      <form className="card stack" onSubmit={save}>
+        <h2 className="section-title">Prices and rules</h2>
+        <label className="choice"><input type="checkbox" checked={form.enabled} onChange={set('enabled', false)} />
+          <span>Passengers can book a car by the hour</span></label>
+        <div className="form-grid-2">
+          <label className="field"><span className="field-label">Hourly rate (₦)</span>
+            <input className="input" type="number" min="500" step="500" value={form.hourly_rate} onChange={set('hourly_rate')} />
+            <span className="field-hint">For a pickup in Ado-Ekiti.</span></label>
+          <label className="field"><span className="field-label">Full day (10 hours) costs</span>
+            <input className="input" type="number" min="4" max="10" value={form.full_day_charged_hours} onChange={set('full_day_charged_hours')} />
+            <span className="field-hint">hours of the hourly rate.</span></label>
+          <label className="field"><span className="field-label">Pickup outside Ado-Ekiti (₦ per km)</span>
+            <input className="input" type="number" min="0" step="50" value={form.outside_per_km} onChange={set('outside_per_km')} />
+            <span className="field-hint">For each road km beyond the town. Covers the drive there and back.</span></label>
+          <label className="field"><span className="field-label">Driving included (km per hour)</span>
+            <input className="input" type="number" min="1" value={form.km_per_hour} onChange={set('km_per_hour')} />
+            <span className="field-hint">Shown to passengers as part of the price.</span></label>
+          <label className="field"><span className="field-label">Minutes a driver has to answer</span>
+            <input className="input" type="number" min="5" max="120" value={form.accept_minutes} onChange={set('accept_minutes')} /></label>
+          <label className="field"><span className="field-label">Book at least (hours ahead)</span>
+            <input className="input" type="number" min="1" max="48" value={form.min_notice_hours} onChange={set('min_notice_hours')} /></label>
+        </div>
+        <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
+      </form>
+
+      <section className="card stack">
+        <h2 className="section-title">Drivers who get hires ({listed})</h2>
+        <p className="muted small">Each hire goes to one ticked driver at a time, taking turns fairly. They can accept or decline. Only drivers with an approved car are shown.</p>
+        {data.drivers.length === 0 && <p className="muted">No approved drivers with a car yet.</p>}
+        {data.drivers.map((d) => (
+          <label key={d.driver_id} className="choice">
+            <input type="checkbox" checked={d.listed} onChange={() => toggle(d)} />
+            <span><strong>{d.name}</strong> · {d.car}</span>
+          </label>
+        ))}
+      </section>
+
+      <section className="stack">
+        <h2 className="section-title">Latest hires</h2>
+        {data.hires.length === 0 && <p className="muted">No hires yet.</p>}
+        {data.hires.map((h) => (
+          <article key={h.departure_id} className="card stack stack-sm">
+            <p className="list-item-title">{h.hours} hours · {travelTime(h.starts_at)}</p>
+            <p className="small">{HIRE_STATUS[h.status] || h.status}{h.driver ? ` · ${h.driver}` : ''}{h.offered_to ? ` · Offered to ${h.offered_to}` : ''}</p>
+            <p className="muted small">Passengers, payment and check-in are under Departures, like any trip.</p>
+          </article>
+        ))}
+      </section>
+    </div>
+  )
+}
+
 export default function AdminTravelPage() {
   const [tab, setTab] = useState('departures')
   const [list, setList] = useState({ loaded: false, rows: [] })
@@ -925,10 +1022,12 @@ export default function AdminTravelPage() {
         <div className="filter-pills" role="group" aria-label="Travel desk">
           <button type="button" className="pill" aria-pressed={tab === 'departures'} onClick={() => { setTab('departures'); setOpenId(null) }}>Departures</button>
           <button type="button" className="pill" aria-pressed={tab === 'private'} onClick={() => { setTab('private'); setOpenId(null) }}>Routes and cars</button>
+          <button type="button" className="pill" aria-pressed={tab === 'hire'} onClick={() => { setTab('hire'); setOpenId(null) }}>Car by the hour</button>
           <button type="button" className="pill" aria-pressed={tab === 'report'} onClick={() => setTab('report')}>School report</button>
         </div>
         <Alert tone="error">{error}</Alert>
         {tab === 'report' && <Report />}
+        {tab === 'hire' && <HourlyHire />}
         {tab === 'private' && <PrivateCars drivers={drivers} />}
         {tab === 'departures' && openId && <Manifest id={openId} onBack={() => { setOpenId(null); load() }} />}
         {tab === 'departures' && !openId && (

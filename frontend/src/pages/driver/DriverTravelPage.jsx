@@ -5,7 +5,7 @@ import Alert from '../../components/ui/Alert.jsx'
 import StatusBadge from '../../components/ui/StatusBadge.jsx'
 import {
   driverCheckIn, driverDeclineRequest, driverOnMyWay, driverRequestMessage, driverSendOffer, driverTripStatus, getDriverRequests,
-  getMyBusTrips,
+  getMyBusTrips, acceptHireOffer, declineHireOffer, getHireOffers,
 } from '../../services/travelService.js'
 import RequestChat from '../../components/travel/RequestChat.jsx'
 import { shareLocation } from '../../services/dispatchService.js'
@@ -110,9 +110,13 @@ function BusTrip({ trip, onChanged }) {
   return (
     <article className="card stack">
       <div><StatusBadge kind="departure" status={trip.status} /></div>
-      <h2 className="travel-route">{trip.origin} <ArrowRight size={18} aria-label="to" /> {trip.destination}</h2>
-      <p className="muted small">{travelTime(trip.departs_at)} · Pickup: {trip.pickup_spot}{trip.drop_off ? ` · Drop-off: ${trip.drop_off}` : ''}</p>
-      <p><strong>{trip.seats_checked_in}</strong> of <strong>{trip.seats_booked}</strong> booked seats have boarded.</p>
+      <h2 className="travel-route">{trip.hire_hours ? `Car by the hour · ${trip.hire_hours} hours`
+        : <>{trip.origin} <ArrowRight size={18} aria-label="to" /> {trip.destination}</>}</h2>
+      <p className="muted small">{travelTime(trip.departs_at)}{trip.hire_hours ? ' · Pickup at the passenger’s pin (below)'
+        : ` · Pickup: ${trip.pickup_spot}${trip.drop_off ? ` · Drop-off: ${trip.drop_off}` : ''}`}</p>
+      {trip.hire_hours
+        ? <p>Car by the hour for <strong>{trip.hire_hours} hours</strong>. Board the passenger with their ticket code, tap Start hire, and End hire when you finish. You’re paid after you end it.</p>
+        : <p><strong>{trip.seats_checked_in}</strong> of <strong>{trip.seats_booked}</strong> booked seats have boarded.</p>}
       <Alert tone="error">{error}</Alert>
       <Alert tone="success">{notice}</Alert>
       {['open', 'closed', 'departed'].includes(trip.status) && (
@@ -156,10 +160,10 @@ function BusTrip({ trip, onChanged }) {
       </ul>
       <div className="row">
         {['open', 'closed'].includes(trip.status) && (
-          <button type="button" className="btn" disabled={busy} onClick={() => status('departed')}>We’ve left</button>
+          <button type="button" className="btn" disabled={busy} onClick={() => status('departed')}>{trip.hire_hours ? 'Start hire' : 'We’ve left'}</button>
         )}
         {trip.status === 'departed' && (
-          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => status('completed')}>We’ve arrived</button>
+          <button type="button" className="btn btn-primary" disabled={busy} onClick={() => status('completed')}>{trip.hire_hours ? 'End hire' : 'We’ve arrived'}</button>
         )}
       </div>
     </article>
@@ -167,9 +171,11 @@ function BusTrip({ trip, onChanged }) {
 }
 
 function nigeriaInput(hoursAhead) {
+  // Rounded up to the next quarter hour, so the 15-minute time box accepts ordinary times.
+  const quarter = 15 * 60 * 1000
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  }).formatToParts(new Date(Date.now() + hoursAhead * 3600 * 1000))
+  }).formatToParts(new Date(Math.ceil((Date.now() + hoursAhead * 3600 * 1000) / quarter) * quarter))
   const get = (type) => parts.find((p) => p.type === type)?.value
   return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`
 }
@@ -271,6 +277,63 @@ function PrivateRequests() {
   )
 }
 
+/** Car-by-the-hour requests waiting for this driver: accept or decline before the time runs out. */
+function HireOffers({ onChanged }) {
+  const [offers, setOffers] = useState([])
+  const [busy, setBusy] = useState(null)
+  const [error, setError] = useState('')
+  const [now, setNow] = useState(() => Date.now())
+  const load = useCallback(() => getHireOffers().then(setOffers).catch(() => {}), [])
+  useEffect(() => {
+    load()
+    const poll = window.setInterval(whenVisible(load), 15000)
+    const clock = window.setInterval(() => setNow(Date.now()), 1000)
+    return () => { window.clearInterval(poll); window.clearInterval(clock) }
+  }, [load])
+  async function answer(id, accept) {
+    setBusy(id)
+    setError('')
+    try {
+      await (accept ? acceptHireOffer(id) : declineHireOffer(id))
+      await load()
+      onChanged()
+    } catch (err) {
+      setError(err.message || 'Could not answer this hire.')
+      load()
+    } finally {
+      setBusy(null)
+    }
+  }
+  if (offers.length === 0) return error ? <Alert tone="error">{error}</Alert> : null
+  return (
+    <section className="stack" aria-labelledby="hire-offers-title">
+      <h2 id="hire-offers-title" className="section-title">Car hire requests</h2>
+      <Alert tone="error">{error}</Alert>
+      {offers.map((o) => {
+        const left = Math.max(0, Math.round((new Date(o.offer_expires_at) - now) / 1000))
+        return (
+          <article key={o.departure_id} className="card stack stack-sm hire-offer">
+            <p className="list-item-title">{o.hours} hours · {travelTime(o.starts_at)}</p>
+            <p className="small">Pickup: {o.pickup_address || 'Pinned on the map'}
+              {o.pickup_map_url && <> · <a href={o.pickup_map_url} target="_blank" rel="noreferrer">Open map</a></>}</p>
+            <p className="small">{o.passengers} {o.passengers === 1 ? 'person' : 'people'}
+              {o.notes ? ` · ${o.notes.replace("Passenger's plan: ", 'Plan: ')}` : ''}</p>
+            <p className="small"><strong>Hire price: ₦{Number(o.pay).toLocaleString('en-NG')}</strong>
+              {o.paid ? ' · Paid to EkiMove' : ' · Waiting for the passenger to pay'}</p>
+            <p className="muted small">Answer within {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}, or it goes to the next driver.</p>
+            <div className="row">
+              <button type="button" className="btn btn-primary" disabled={busy === o.departure_id || left === 0}
+                onClick={() => answer(o.departure_id, true)}>Accept</button>
+              <button type="button" className="btn" disabled={busy === o.departure_id || left === 0}
+                onClick={() => answer(o.departure_id, false)}>Decline</button>
+            </div>
+          </article>
+        )
+      })}
+    </section>
+  )
+}
+
 export default function DriverTravelPage() {
   const [trips, setTrips] = useState({ loaded: false, list: [] })
   const [error, setError] = useState('')
@@ -300,6 +363,7 @@ export default function DriverTravelPage() {
         {sharing === 'off' && (
           <Alert tone="warning">Turn on location for EkiMove so families can follow the trip.</Alert>
         )}
+        <HireOffers onChanged={load} />
         {trips.loaded && trips.list.length === 0 && (
           <div className="card empty">
             <span className="empty-icon"><Bus size={28} aria-hidden="true" /></span>

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { CheckCircle2, MapPin, Wallet } from 'lucide-react'
+import { ArrowRight, CheckCircle2, Clock, MapPin, Wallet } from 'lucide-react'
 import AppShell from '../../layouts/AppShell.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import StatusBadge from '../../components/ui/StatusBadge.jsx'
@@ -501,6 +501,16 @@ export default function BookRidePage() {
           </div>
         </form>
       )}
+      <Link to="/hire" className="card row row-between travel-promo" style={{ marginTop: 16 }}>
+        <span className="row" style={{ gap: 12, flexWrap: 'nowrap' }}>
+          <span className="instant-icon" aria-hidden="true"><Clock size={20} /></span>
+          <span className="stack stack-sm">
+            <strong>Need a car for a few hours?</strong>
+            <span className="muted small">Book a car and driver by the hour, from 2 hours to a full day, anywhere in Ekiti.</span>
+          </span>
+        </span>
+        <ArrowRight size={20} aria-hidden="true" />
+      </Link>
       {dropping && (
         <DropPinSheet
           title={dropping.field === 'origin_place_id' ? 'Drop your pickup pin' : 'Drop your destination pin'}

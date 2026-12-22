@@ -666,7 +666,7 @@ function ChangePickup({ ticket, onChanged }) {
   )
 }
 
-function TicketCard({ ticket, payment, onChanged }) {
+export function TicketCard({ ticket, payment, onChanged }) {
   const dep = ticket.departure
   const [paying, setPaying] = useState(ticket.status === 'awaiting_payment')
   const [confirmCancel, setConfirmCancel] = useState(false)
@@ -695,7 +695,8 @@ function TicketCard({ ticket, payment, onChanged }) {
         <div className="stack stack-sm" style={{ minWidth: 0 }}>
           <div><StatusBadge kind="ticket" status={ticket.status} /></div>
           <h3 className="travel-route">
-            {dep.origin} <ArrowRight size={18} aria-label="to" /> {dep.destination}
+            {dep.hire_hours ? `Car by the hour · ${dep.hire_hours} hours`
+              : <>{dep.origin} <ArrowRight size={18} aria-label="to" /> {dep.destination}</>}
           </h3>
           <p className="travel-when"><Clock size={16} aria-hidden="true" /> {travelTime(dep.departs_at)}</p>
         </div>
@@ -770,10 +771,13 @@ function TicketCard({ ticket, payment, onChanged }) {
 
 /** Hours from now, in Nigerian time, as the value of a datetime-local input (times are always Nigerian time). */
 function localMin(hours) {
+  // Rounded up to the next quarter hour: a 15-minute time box counts its steps from this value,
+  // so an odd minute here would make ordinary times like 10:00 invalid.
+  const quarter = 15 * 60 * 1000
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
     hourCycle: 'h23',
-  }).formatToParts(new Date(Date.now() + hours * 3600 * 1000 + 15 * 60 * 1000))
+  }).formatToParts(new Date(Math.ceil((Date.now() + hours * 3600 * 1000 + quarter) / quarter) * quarter))
   const get = (type) => parts.find((p) => p.type === type)?.value
   return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`
 }

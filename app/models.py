@@ -59,6 +59,8 @@ class Driver(Base):
     verification_status: Mapped[str] = mapped_column(String(24), default="pending", nullable=False, index=True)
     # Ticked by admin: shown to private-car passengers, who can message them to arrange a trip.
     private_listed: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
+    # Ticked by EkiMove: offered car-by-the-hour hires (and can decline them).
+    hire_listed: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
     is_online: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     # Last location shared from the driver's phone while online (for
@@ -1109,6 +1111,13 @@ class TravelDeparture(Base):
     private_request_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     # A shared trip a passenger started by picking a day on this route; EkiMove assigns the car.
     shared_route_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    # Car by the hour: how long, and where it is in finding a driver
+    # (searching, offered, accepted, no_driver, cancelled).
+    hire_hours: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    hire_status: Mapped[str | None] = mapped_column(String(12), nullable=True, index=True)
+    hire_offer_driver_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    hire_offer_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    hire_declined: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     departed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

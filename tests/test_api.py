@@ -10089,3 +10089,103 @@ def test_a_home_pickup_needs_only_a_pin_not_a_written_address(client, sent_email
     assert booked.status_code == 201, booked.text
     ticket = booked.json()["booking"]
     assert ticket["pickup_address"] == "Pinned on the map" and ticket["pickup_map_url"]
+
+
+def _hire_start(days=2, hour=10):
+    from datetime import datetime as _dt, timedelta as _td
+    from zoneinfo import ZoneInfo
+    day = _dt.now(ZoneInfo("Africa/Lagos")).date() + _td(days=days)
+    return f"{day.isoformat()}T{hour:02d}:00"
+
+
+def _list_for_hire(client, admin, *driver_ids):
+    for driver_id in driver_ids:
+        assert client.put(f"/api/v1/admin/hire/drivers/{driver_id}", headers=admin,
+                          json={"listed": True}).status_code == 200
+
+
+def test_car_by_the_hour_prices_hours_full_day_and_pickup_outside_ado(client):
+    admin = login(client, *ADMIN_LOGIN)
+    _travel_vehicle(client, "car", "EKT-HIR-01", 4)
+    assert client.get("/api/v1/hire/options").json()["enabled"] is False  # no driver listed yet
+    _list_for_hire(client, admin, _driver_id(client))
+    options = client.get("/api/v1/hire/options").json()
+    assert options["enabled"] is True and options["hourly_rate"] == "15000.00" and options["durations"] == [2, 3, 4, 6, 10]
+    ado = {"pickup_latitude": 7.6233, "pickup_longitude": 5.2214}
+    three = client.post("/api/v1/hire/quote", json={"hours": 3, **ado}).json()
+    assert three["total"] == "45000.00" and three["pickup_fee"] == "0.00" and three["km_included"] == 45
+    day = client.post("/api/v1/hire/quote", json={"hours": 10, **ado}).json()
+    assert day["charged_hours"] == 8 and day["total"] == "120000.00"
+    ikole = client.post("/api/v1/hire/quote", json={"hours": 2, "pickup_latitude": 7.7980, "pickup_longitude": 5.5140}).json()
+    assert Decimal(ikole["pickup_fee"]) > 0 and Decimal(ikole["total"]) == 30000 + Decimal(ikole["pickup_fee"])
+    assert client.post("/api/v1/hire/quote", json={"hours": 5, **ado}).status_code == 422
+    assert client.post("/api/v1/hire/quote", json={"hours": 2, "pickup_latitude": 6.45, "pickup_longitude": 3.39}).status_code == 422
+    # The rate is the admin's to set.
+    saved = client.put("/api/v1/admin/hire/settings", headers=admin, json={
+        "enabled": True, "hourly_rate": 12000, "full_day_charged_hours": 8, "km_per_hour": 15, "outside_per_km": 400,
+        "accept_minutes": 15, "min_notice_hours": 2})
+    assert saved.status_code == 200 and saved.json()["hourly_rate"] == 12000
+    assert client.post("/api/v1/hire/quote", json={"hours": 2, **ado}).json()["total"] == "24000.00"
+
+
+def test_a_hire_goes_to_one_driver_who_can_decline_then_the_next_accepts(client):
+    admin = login(client, *ADMIN_LOGIN)
+    _travel_vehicle(client, "car", "EKT-HIR-02", 4)
+    add_second_driver(client, vehicle_type="car")
+    _list_for_hire(client, admin, _driver_id(client), 2)
+    passenger = login(client, *PASSENGER_LOGIN)
+    too_soon = client.post("/api/v1/hire/bookings", headers=passenger, json={
+        "hours": 3, "starts_at": _hire_start(days=0, hour=0), "pickup_latitude": 7.62, "pickup_longitude": 5.22})
+    assert too_soon.status_code == 422
+    booked = client.post("/api/v1/hire/bookings", headers=passenger, json={
+        "hours": 4, "starts_at": _hire_start(), "pickup_latitude": 7.62, "pickup_longitude": 5.22,
+        "notes": "Church, then the market, then home"})
+    assert booked.status_code == 201, booked.text
+    body = booked.json()
+    assert body["booking"]["amount_total"] == "60000.00" and body["hire"]["status"] == "offered"
+    first, second = login(client, *DRIVER_LOGIN), login(client, *SECOND_DRIVER_LOGIN)
+    offers = {name: client.get("/api/v1/driver/hire-offers", headers=h).json() for name, h in (("a", first), ("b", second))}
+    offered, waiting = ("a", "b") if offers["a"] else ("b", "a")
+    assert len(offers[offered]) == 1 and offers[waiting] == []
+    assert offers[offered][0]["notes"] == "Passenger's plan: Church, then the market, then home"
+    headers = {"a": first, "b": second}
+    dep_id = offers[offered][0]["departure_id"]
+    # Hires don't appear in the public travel list.
+    assert all(d["id"] != dep_id for d in client.get("/api/v1/travel/departures").json()["departures"])
+    assert client.post(f"/api/v1/driver/hire-offers/{dep_id}/decline", headers=headers[offered]).status_code == 200
+    now_offered = client.get("/api/v1/driver/hire-offers", headers=headers[waiting]).json()
+    assert len(now_offered) == 1 and client.get("/api/v1/driver/hire-offers", headers=headers[offered]).json() == []
+    assert client.post(f"/api/v1/driver/hire-offers/{dep_id}/decline", headers=headers[offered]).status_code == 409
+    accepted = client.post(f"/api/v1/driver/hire-offers/{dep_id}/accept", headers=headers[waiting])
+    assert accepted.status_code == 200 and accepted.json()["status"] == "accepted"
+    mine = client.get("/api/v1/hire/bookings", headers=passenger).json()
+    assert mine[0]["hire"]["status"] == "accepted" and mine[0]["departure"]["hire_hours"] == 4
+    trips = client.get("/api/v1/driver/travel", headers=headers[waiting]).json()
+    assert any(t["id"] == dep_id for t in (trips if isinstance(trips, list) else trips.get("departures", [])))
+    # The same driver can't be offered another hire at the same time.
+    other = client.post("/api/v1/hire/bookings", headers=login(client, "08000000002", "Second-Test-Password-2!"), json={
+        "hours": 2, "starts_at": _hire_start(), "pickup_latitude": 7.62, "pickup_longitude": 5.22})
+    assert other.status_code == 201
+    assert client.get("/api/v1/driver/hire-offers", headers=headers[waiting]).json() == []
+
+
+def test_an_unanswered_hire_moves_on_and_is_refunded_when_nobody_can_take_it(client):
+    admin = login(client, *ADMIN_LOGIN)
+    _travel_vehicle(client, "car", "EKT-HIR-03", 4)
+    _list_for_hire(client, admin, _driver_id(client))
+    passenger = login(client, *PASSENGER_LOGIN)
+    body = client.post("/api/v1/hire/bookings", headers=passenger, json={
+        "hours": 2, "starts_at": _hire_start(), "pickup_latitude": 7.62, "pickup_longitude": 5.22}).json()
+    dep_id = body["hire"]["departure_id"]
+    with session_for(client) as db:
+        booking = db.get(TravelBooking, body["booking"]["id"])
+        booking.status, booking.amount_paid = "paid", booking.amount_total
+        dep = db.get(TravelDeparture, dep_id)
+        dep.hire_offer_expires_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+        db.commit()
+    mine = client.get("/api/v1/hire/bookings", headers=passenger).json()
+    assert mine[0]["hire"]["status"] == "no_driver"
+    with session_for(client) as db:
+        booking = db.get(TravelBooking, body["booking"]["id"])
+        assert booking.status == "cancelled" and booking.refund_status == "due"
+        assert booking.refund_amount == booking.amount_total

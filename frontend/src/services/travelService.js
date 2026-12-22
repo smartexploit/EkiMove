@@ -68,3 +68,15 @@ export const driverOnMyWay = (bookingId) => post(`/api/v1/driver/travel/bookings
 export const shareBusTrip = (id) => post(`/api/v1/travel/bookings/${id}/share`)
 export const stopSharingBusTrip = (id) => apiRequest(`/api/v1/travel/bookings/${id}/share`, { method: 'DELETE' })
 export const getSharedBus = (token) => apiRequest(`/api/v1/travel/share/${encodeURIComponent(token)}`)
+
+// Car by the hour
+export const getHireOptions = () => apiRequest('/api/v1/hire/options')
+export const quoteHire = (body) => post('/api/v1/hire/quote', body)
+export const bookHire = (body) => post('/api/v1/hire/bookings', body)
+export const getMyHires = () => apiRequest('/api/v1/hire/bookings')
+export const getHireOffers = () => apiRequest('/api/v1/driver/hire-offers')
+export const acceptHireOffer = (id) => post(`/api/v1/driver/hire-offers/${id}/accept`)
+export const declineHireOffer = (id) => post(`/api/v1/driver/hire-offers/${id}/decline`)
+export const getAdminHire = () => apiRequest('/api/v1/admin/hire')
+export const saveHireSettings = (body) => put('/api/v1/admin/hire/settings', body)
+export const setHireDriver = (id, listed) => put(`/api/v1/admin/hire/drivers/${id}`, { listed })

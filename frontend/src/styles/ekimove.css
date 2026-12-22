@@ -5597,3 +5597,7 @@ a.chip {
 .ask-driver-form {
   padding: 4px 16px max(18px, env(safe-area-inset-bottom));
 }
+
+.hire-hours { display: flex; flex-wrap: wrap; gap: 8px; }
+
+.hire-offer-banner { background: #FFF6E0; border: 2px solid #F2B33D; color: inherit; text-decoration: none; }

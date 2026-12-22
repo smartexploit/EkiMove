@@ -22,6 +22,7 @@ const DriverTripsPage = lazy(() => import('./pages/driver/DriverTripsPage.jsx'))
 const DriverEarningsPage = lazy(() => import('./pages/driver/DriverEarningsPage.jsx'))
 const DriverTravelPage = lazy(() => import('./pages/driver/DriverTravelPage.jsx'))
 const TravelPage = lazy(() => import('./pages/passenger/TravelPage.jsx'))
+const HirePage = lazy(() => import('./pages/passenger/HirePage.jsx'))
 const AdminTravelPage = lazy(() => import('./pages/admin/AdminTravelPage.jsx'))
 const HaulagePage = lazy(() => import('./pages/passenger/HaulagePage.jsx'))
 const InvitePage = lazy(() => import('./pages/passenger/InvitePage.jsx'))
@@ -131,6 +132,7 @@ export default function App() {
         <Route element={<ProtectedRoute requiredRole={['passenger', 'driver']} />}>
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="/travel" element={<TravelPage />} />
+          <Route path="/hire" element={<HirePage />} />
           <Route path="/support" element={<SupportPage />} />
           <Route path="/receipts/:rideId" element={<ReceiptPage />} />
         </Route>

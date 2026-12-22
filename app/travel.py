@@ -428,6 +428,8 @@ def departure_view(db: Session, dep: TravelDeparture, now: datetime | None = Non
         "private_route_id": dep.private_route_id,
         "private_request_id": dep.private_request_id,
         "shared_route_id": dep.shared_route_id,
+        "hire_hours": dep.hire_hours,
+        "hire_status": dep.hire_status,
         "shared_available": shared_available,
         "private_price": str(_money(dep.private_price)) if private_ok else None,
         "private_deposit": str(private_deposit(dep)) if private_ok else None,
@@ -537,6 +539,7 @@ def list_departures(origin: str | None = Query(default=None, max_length=80),
     now = _now()
     query = select(TravelDeparture).where(TravelDeparture.status == "open", TravelDeparture.private_route_id.is_(None),
                                           TravelDeparture.private_request_id.is_(None),
+                                          TravelDeparture.hire_hours.is_(None),
                                           TravelDeparture.departs_at > now).order_by(TravelDeparture.departs_at)
     rows = [d for d in db.scalars(query).all() if now < booking_closes(d)]
     origins = sorted({d.origin for d in rows})
