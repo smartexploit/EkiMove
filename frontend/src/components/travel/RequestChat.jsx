@@ -9,7 +9,7 @@ function time(iso) {
 }
 
 /** The chat for a private trip request. Phone numbers are hidden by EkiMove, so deals stay in the app. */
-export default function RequestChat({ request, onSend, canSend }) {
+export default function RequestChat({ request, onSend, canSend, note = true }) {
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -52,7 +52,7 @@ export default function RequestChat({ request, onSend, canSend }) {
           </button>
         </form>
       )}
-      {canSend && <p className="muted small">Keep payment in the app: EkiMove only protects trips booked and paid here. Phone and account numbers are hidden.</p>}
+      {canSend && note && <p className="muted small">Keep payment in the app: EkiMove only protects trips booked and paid here. Phone and account numbers are hidden.</p>}
     </div>
   )
 }

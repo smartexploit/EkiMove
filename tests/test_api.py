@@ -2844,6 +2844,7 @@ class FakePaystack:
         self.transfers = []
         self.transfer_status = "pending"
         self.bad_recipients = set()
+        self.initialized = []
 
     def __call__(self, method, url, json=None, headers=None, timeout=None):
         self.calls.append((method, url, json))
@@ -2870,6 +2871,10 @@ class FakePaystack:
                 return _FakeResponse(400, {"status": False, "message": "Recipient specified is invalid"})
             self.transfers.append(json)
             return _FakeResponse(200, {"status": True, "data": {"status": self.transfer_status, "transfer_code": "TRF_test1"}})
+        if path == "/transaction/initialize":
+            self.initialized.append(json)
+            return _FakeResponse(200, {"status": True, "data": {
+                "authorization_url": f"https://checkout.paystack.com/{json['reference']}", "reference": json["reference"]}})
         if path.startswith("/transaction/verify/"):
             reference = path.rsplit("/", 1)[1]
             if reference not in self.transactions:
@@ -9334,8 +9339,8 @@ def sent_emails(monkeypatch):
     outbox = []
     monkeypatch.setattr(ticket_emails, "SEND_IN_BACKGROUND", False)
     monkeypatch.setattr(messaging, "email_configured", lambda: True)
-    monkeypatch.setattr(messaging, "send_email", lambda to, subject, text, html=None: outbox.append(
-        {"to": to, "subject": subject, "text": text, "html": html}))
+    monkeypatch.setattr(messaging, "send_email", lambda to, subject, text, html=None, attachments=None: outbox.append(
+        {"to": to, "subject": subject, "text": text, "html": html, "attachments": attachments or []}))
     return outbox
 
 
@@ -9869,7 +9874,9 @@ def test_each_booking_emails_a_ticket_and_payment_sends_a_confirmation(client, p
     assert mail["to"] == "ada.obi@example.com" and ticket["ticket_code"] in mail["subject"]
     assert ticket["ticket_code"] in mail["text"] and ticket["ticket_code"] in mail["html"]
     assert "Ado-Ekiti" in mail["text"] and "Ibadan" in mail["text"]
-    assert "9930000001" in mail["text"] and "₦2,700" in mail["text"]          # 30% deposit, paid to their account
+    assert "with Paystack" in mail["text"] and "₦2,700" in mail["text"]       # 30% deposit, paid with Paystack
+    name, pdf, mime = mail["attachments"][0]
+    assert name.endswith(".pdf") and mime == "application/pdf" and pdf.startswith(b"%PDF")
     assert "Keep your ticket code private" in mail["text"]
     assert "driver is paid only after the trip is completed" in mail["text"]
     assert "EKIMOVE LTD (RC 9996517)" in mail["text"]
@@ -10249,3 +10256,74 @@ def test_a_passenger_adds_time_to_a_confirmed_hire_and_pays_the_extra(client):
     assert client.post(url, headers=passenger, json={"hours": 4}).status_code == 422  # over 12 hours
     other = login(client, "08000000002", "Second-Test-Password-2!")
     assert client.post(url, headers=other, json={"hours": 1}).status_code == 404
+
+
+def test_car_hire_is_booked_first_paid_with_paystack_after_a_driver_accepts_then_the_driver_can_be_reached(
+        client, paystack, sent_emails):
+    admin = login(client, *ADMIN_LOGIN)
+    _travel_vehicle(client, "car", "EKT-HIR-05", 4)
+    _list_for_hire(client, admin, _driver_id(client))
+    passenger = login(client, *PASSENGER_LOGIN)
+    body = client.post("/api/v1/hire/bookings", headers=passenger, json={
+        "hours": 2, "starts_at": _hire_start(), "pickup_latitude": 7.62, "pickup_longitude": 5.22,
+        "email": "rider@example.com"}).json()
+    booking_id, dep_id = body["booking"]["id"], body["hire"]["departure_id"]
+    # Nothing to pay before a driver accepts, and the ticket shows no bank details.
+    tickets = client.get("/api/v1/travel/bookings", headers=passenger).json()
+    assert tickets["payment"] == {"paystack": True, "instant": False, "bank": None, "card": False}
+    assert client.post(f"/api/v1/travel/bookings/{booking_id}/paystack", headers=passenger).status_code == 409
+    assert "once a driver accepts" in sent_emails[-1]["text"] and sent_emails[-1]["attachments"]
+    # The hold doesn't lapse while drivers are being asked.
+    with session_for(client) as db:
+        db.get(TravelBooking, booking_id).created_at = datetime.now(timezone.utc) - timedelta(hours=3)
+        db.commit()
+    client.get("/api/v1/travel/departures")
+    assert client.get("/api/v1/hire/bookings", headers=passenger).json()[0]["status"] == "awaiting_payment"
+    # No chat before payment.
+    driver = login(client, *DRIVER_LOGIN)
+    assert client.post(f"/api/v1/driver/hire-offers/{dep_id}/accept", headers=driver).status_code == 200
+    assert client.get(f"/api/v1/hire/{dep_id}/messages", headers=passenger).status_code == 409
+    mine = client.get("/api/v1/hire/bookings", headers=passenger).json()[0]
+    assert mine["hire"]["pay_by"] and mine["hire"]["driver"] is None
+    # Pay with Paystack's checkout; the webhook credits it once Paystack confirms.
+    started = client.post(f"/api/v1/travel/bookings/{booking_id}/paystack", headers=passenger)
+    assert started.status_code == 200, started.text
+    assert started.json()["authorization_url"].startswith("https://checkout.paystack.com/")
+    init = paystack.initialized[-1]
+    assert init["amount"] == 3000000 and init["email"] == "rider@example.com" and "/hire?paid=" in init["callback_url"]
+    paystack.transactions[init["reference"]] = {"status": "success", "amount": init["amount"], "currency": "NGN"}
+    hook = _signed_webhook(client, {"event": "charge.success", "data": {"reference": init["reference"], "channel": "card"}})
+    assert hook.json() == {"status": "matched"}
+    mine = client.get("/api/v1/hire/bookings", headers=passenger).json()[0]
+    assert mine["status"] == "paid" and mine["hire"]["driver"]["phone"]
+    # Now they can chat, both ways.
+    sent = client.post(f"/api/v1/hire/{dep_id}/messages", headers=passenger, json={"body": "I'm at the blue gate"})
+    assert sent.status_code == 201 and sent.json()["messages"][0]["mine"] is True
+    reply = client.post(f"/api/v1/hire/{dep_id}/messages", headers=driver, json={"body": "Coming in 5 minutes"})
+    assert [m["mine"] for m in reply.json()["messages"]] == [False, True]
+    stranger = login(client, "08000000002", "Second-Test-Password-2!")
+    assert client.get(f"/api/v1/hire/{dep_id}/messages", headers=stranger).status_code == 404
+    pdf = client.get(f"/api/v1/travel/bookings/{booking_id}/ticket.pdf", headers=passenger)
+    assert pdf.status_code == 200 and pdf.content.startswith(b"%PDF") and "attachment" in pdf.headers["content-disposition"]
+
+
+def test_an_unpaid_hire_is_cancelled_after_the_payment_window_and_admin_can_assign_a_driver(client):
+    admin = login(client, *ADMIN_LOGIN)
+    _travel_vehicle(client, "car", "EKT-HIR-06", 4)
+    passenger = login(client, *PASSENGER_LOGIN)
+    _list_for_hire(client, admin, _driver_id(client))
+    body = client.post("/api/v1/hire/bookings", headers=passenger, json={
+        "hours": 3, "starts_at": _hire_start(), "pickup_latitude": 7.62, "pickup_longitude": 5.22}).json()
+    dep_id = body["hire"]["departure_id"]
+    # EkiMove assigns the driver directly (here the same driver, who hadn't answered yet).
+    assigned = client.post(f"/api/v1/admin/hire/{dep_id}/assign", headers=admin, json={"driver_id": _driver_id(client)})
+    assert assigned.status_code == 200 and assigned.json()["status"] == "accepted"
+    assert client.post(f"/api/v1/admin/hire/{dep_id}/assign", headers=admin,
+                       json={"driver_id": _driver_id(client)}).status_code == 409
+    with session_for(client) as db:
+        db.get(TravelDeparture, dep_id).hire_pay_by = datetime.now(timezone.utc) - timedelta(minutes=1)
+        db.commit()
+    mine = client.get("/api/v1/hire/bookings", headers=passenger).json()[0]
+    assert mine["status"] == "expired"
+    with session_for(client) as db:
+        assert db.get(TravelDeparture, dep_id).status == "cancelled"

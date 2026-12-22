@@ -81,3 +81,8 @@ export const declineHireOffer = (id) => post(`/api/v1/driver/hire-offers/${id}/d
 export const getAdminHire = () => apiRequest('/api/v1/admin/hire')
 export const saveHireSettings = (body) => put('/api/v1/admin/hire/settings', body)
 export const setHireDriver = (id, listed) => put(`/api/v1/admin/hire/drivers/${id}`, { listed })
+export const startPaystackPayment = (bookingId) => post(`/api/v1/travel/bookings/${bookingId}/paystack`)
+export const verifyTicketPayment = (bookingId) => post(`/api/v1/travel/bookings/${bookingId}/card/verify`)
+export const getHireMessages = (departureId) => apiRequest(`/api/v1/hire/${departureId}/messages`)
+export const sendHireMessage = (departureId, body) => post(`/api/v1/hire/${departureId}/messages`, { body })
+export const assignHireDriver = (departureId, driverId) => post(`/api/v1/admin/hire/${departureId}/assign`, { driver_id: driverId })

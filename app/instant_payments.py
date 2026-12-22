@@ -303,6 +303,11 @@ async def paystack_webhook(request: Request, db: Session = Depends(get_db)) -> d
         return handle_transfer_event(db, event)
 
     data = event.get("data") or {}
+    if event.get("event") == "charge.success" and str(data.get("reference") or "").startswith("EKIMOVE-T"):
+        # A Paystack checkout for a travel ticket or car hire (re-verified with Paystack before crediting).
+        from app.travel_card import settle_paystack_reference  # avoid an import cycle
+
+        return {"status": "matched" if settle_paystack_reference(db, str(data["reference"])) else "ignored"}
     if event.get("event") != "charge.success" or data.get("channel") != "dedicated_nuban":
         return {"status": "ignored"}
 

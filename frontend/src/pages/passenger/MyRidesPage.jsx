@@ -5,6 +5,7 @@ import AppShell from '../../layouts/AppShell.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import StatusBadge from '../../components/ui/StatusBadge.jsx'
 import { vehicleLabel } from '../../utils/vehicles.js'
+import { getMyTickets } from '../../services/travelService.js'
 import SOSButton from '../../components/SOSButton.jsx'
 import CancelRide from '../../components/CancelRide.jsx'
 import TripTracker from '../../components/trips/TripTracker.jsx'
@@ -164,6 +165,49 @@ function LiveRide({ ride, onChanged, emergencyContact }) {
   )
 }
 
+const BOOKING_STATUS = {
+  awaiting_payment: 'Waiting for payment', reserved: 'Deposit paid', paid: 'Paid', boarded: 'On board',
+  completed: 'Completed', cancelled: 'Cancelled', expired: 'Not paid in time',
+}
+
+/** Car hires, car rides agreed with a driver, and travel tickets, each linking to its own page. */
+function BookedTrips() {
+  const [items, setItems] = useState([])
+  useEffect(() => {
+    getMyTickets().then((data) => setItems(data.bookings.slice(0, 8))).catch(() => {})
+  }, [])
+  if (items.length === 0) return null
+  return (
+    <section className="stack stack-sm" aria-labelledby="booked-trips">
+      <h2 id="booked-trips" className="section-title" style={{ padding: '0 4px' }}>Car hires and booked trips</h2>
+      <ul className="list-card" style={{ margin: 0, padding: 0, listStyle: 'none' }}>
+        {items.map((t) => {
+          const dep = t.departure
+          const local = dep.hire_hours || dep.local_ride
+          const waiting = dep.hire_hours && dep.hire_status !== 'accepted' && t.status === 'awaiting_payment'
+          return (
+            <li key={t.id}>
+              <Link className="list-item" to={local ? '/hire' : '/travel'} style={{ color: 'inherit', textDecoration: 'none' }}>
+                <div className="list-item-main">
+                  <p className="list-item-title">
+                    {dep.hire_hours ? `Car by the hour · ${dep.hire_hours} hours`
+                      : dep.local_ride ? `Car ride: ${dep.origin} to ${dep.destination}` : `${dep.origin} to ${dep.destination}`}
+                  </p>
+                  <p className="list-item-meta">
+                    {new Intl.DateTimeFormat('en-NG', { timeZone: 'Africa/Lagos', weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(dep.departs_at))}
+                    {' · '}{waiting ? 'Finding your driver' : BOOKING_STATUS[t.status] || t.status}
+                  </p>
+                </div>
+                <span aria-hidden="true">›</span>
+              </Link>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}
+
 export default function MyRidesPage() {
   const [rides, setRides] = useState([])
   const [loading, setLoading] = useState(true)
@@ -260,6 +304,7 @@ export default function MyRidesPage() {
         </div>
       )}
 
+      {!loading && <BookedTrips />}
       {!loading && rides.length > 0 && (
         <div className="two-col">
           <div className="stack">

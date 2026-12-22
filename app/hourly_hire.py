@@ -2,12 +2,15 @@
 
 1. The passenger picks a start time, how many hours, and drops a pickup pin. The price is the hourly
    rate times the hours (a full day costs less per hour), plus a pickup charge when the pin is outside
-   Ado-Ekiti (the driver drives there and back). They pay in full in the app; EkiMove holds the money.
+   Ado-Ekiti (the driver drives there and back). Nothing is paid yet.
 2. The hire is offered to one approved driver at a time (the one who has waited longest since their
    last hire, and is free then). They accept or decline within a set time (15 minutes by default);
-   declining or not answering moves it to the next driver. If nobody can take it, the hire is
-   cancelled and the passenger is refunded in full.
-3. On the day it runs like a private travel trip: on my way, check-in code, live tracking, SOS, and the
+   declining or not answering moves it to the next driver. EkiMove can also assign a driver from the
+   admin. If nobody takes it before the start, it's cancelled.
+3. Once a driver is assigned, the passenger pays in full with Paystack within an hour (EkiMove holds the
+   money); unpaid hires are cancelled and the driver is freed. After paying they can call and chat with
+   the driver.
+4. On the day it runs like a private travel trip: on my way, check-in code, live tracking, SOS, and the
    driver is paid when they end the hire.
 
 Each hire is stored as a private travel departure (hire_hours set) with one whole-car booking, so
@@ -29,7 +32,7 @@ from app import travel
 from app.auth import get_current_user, require_staff, require_super_admin
 from app.database import get_db
 from app.driver_applications import vehicle_name
-from app.models import AppSetting, Driver, TravelBooking, TravelDeparture, User, Vehicle
+from app.models import AppSetting, Driver, HireMessage, TravelBooking, TravelDeparture, User, Vehicle
 
 router = APIRouter(prefix="/api/v1", tags=["hourly hire"])
 
@@ -50,6 +53,8 @@ MAX_PICKUP_KM = 90                 # Ekiti only
 MAX_AHEAD = timedelta(days=30)
 REFUND_CUTOFF_HOURS = 6
 BUFFER = timedelta(hours=1)        # free time a driver needs around another trip
+PAY_WINDOW = timedelta(hours=1)    # time to pay once a driver is assigned
+STOP_LOOKING = timedelta(minutes=30)  # no driver this close to the start: cancel
 TRAVEL_TRIP_HOURS = 8              # how long an ordinary travel trip keeps a driver away
 
 
@@ -150,10 +155,8 @@ def offer_next(db: Session, dep: TravelDeparture) -> None:
         last = db.scalar(select(func.max(TravelDeparture.departs_at)).where(
             TravelDeparture.driver_id == driver.id, TravelDeparture.hire_hours.is_not(None)))
         choices.append((travel._aware(last) if last else datetime.min.replace(tzinfo=timezone.utc), driver.id, driver))
-    if not choices:
-        dep.hire_status, dep.hire_offer_driver_id, dep.hire_offer_expires_at = "no_driver", None, None
-        travel._set_status(db, dep, "cancelled", None)
-        travel._audit(db, None, "hire.no_driver", "travel_departure", dep.id, "No driver could take the hire.")
+    if not choices or travel._now() >= start - STOP_LOOKING:
+        _no_driver(db, dep)
         return
     choices.sort(key=lambda c: (c[0], c[1]))
     driver = choices[0][2]
@@ -165,6 +168,42 @@ def offer_next(db: Session, dep: TravelDeparture) -> None:
         travel._notify(db, user.id, "Car hire request",
                        f"{dep.hire_hours} hours from {_when_text(dep)}. Accept or decline within {minutes} minutes.",
                        url="/driver/travel")
+
+
+def _passenger_booking(db: Session, dep: TravelDeparture) -> TravelBooking | None:
+    return db.scalar(select(TravelBooking).where(TravelBooking.departure_id == dep.id).order_by(TravelBooking.id).limit(1))
+
+
+def _no_driver(db: Session, dep: TravelDeparture) -> None:
+    dep.hire_status, dep.hire_offer_driver_id, dep.hire_offer_expires_at = "no_driver", None, None
+    travel._set_status(db, dep, "cancelled", None)
+    booking = _passenger_booking(db, dep)
+    if booking is not None:
+        travel._notify(db, booking.user_id, "No driver for your car hire",
+                       f"Sorry, no driver could take your {dep.hire_hours}-hour hire on {_when_text(dep)}. "
+                       "Nothing was charged. Please try another time, or call EkiMove.", url="/hire")
+    travel._audit(db, None, "hire.no_driver", "travel_departure", dep.id, "No driver could take the hire.")
+
+
+def confirm_driver(db: Session, dep: TravelDeparture, driver: Driver, vehicle: Vehicle, by_admin: User | None) -> None:
+    """The hire has its driver: the passenger now has a short time to pay."""
+    now = travel._now()
+    start = travel._aware(dep.departs_at)
+    dep.driver_id, dep.vehicle_id = driver.id, vehicle.id
+    dep.seats_total = max(1, min(4, vehicle.capacity, dep.seats_total))
+    dep.hire_status, dep.hire_offer_driver_id, dep.hire_offer_expires_at = "accepted", None, None
+    dep.hire_pay_by = max(now + timedelta(minutes=15), min(now + PAY_WINDOW, start - timedelta(minutes=15)))
+    user = db.get(User, driver.user_id)
+    first = (user.full_name or "Your driver").split()[0] if user else "Your driver"
+    booking = _passenger_booking(db, dep)
+    if booking is not None:
+        pay_by = f"{dep.hire_pay_by.astimezone(travel.LAGOS):%I:%M %p}".lstrip("0")
+        travel._notify(db, booking.user_id, "A driver is ready: pay to confirm",
+                       f"{first} will drive you for {dep.hire_hours} hours from {_when_text(dep)}. "
+                       f"Pay {travel._naira(travel.due_now(booking))} with Paystack by {pay_by} to confirm.", url="/hire")
+    if by_admin is not None and user is not None:
+        travel._notify(db, user.id, "EkiMove gave you a car hire",
+                       f"{dep.hire_hours} hours from {_when_text(dep)}. See Travel trips.", url="/driver/travel")
 
 
 def _when_text(dep: TravelDeparture) -> str:
@@ -180,7 +219,8 @@ def advance_hires(db: Session) -> None:
     """Move unanswered offers on, and clear offers on hires that ended (unpaid or cancelled)."""
     now = travel._now()
     changed = False
-    for dep in db.scalars(select(TravelDeparture).where(TravelDeparture.hire_status.in_(("offered", "accepted")))).all():
+    for dep in db.scalars(select(TravelDeparture).where(
+            TravelDeparture.hire_status.in_(("searching", "offered", "accepted")))).all():
         if dep.status == "completed":
             dep.hire_status = "done"
             changed = True
@@ -193,6 +233,19 @@ def advance_hires(db: Session) -> None:
                                    url="/driver/travel")
             dep.hire_status = "cancelled"
             dep.hire_offer_driver_id = dep.hire_offer_expires_at = None
+            changed = True
+        elif dep.hire_status == "accepted" and dep.status in ("open", "closed") and dep.hire_pay_by \
+                and travel._aware(dep.hire_pay_by) <= now:
+            booking = _passenger_booking(db, dep)
+            if booking is not None and booking.status == "awaiting_payment" and travel._money(booking.amount_paid) == 0:
+                booking.status = "expired"
+                travel._notify(db, booking.user_id, "Car hire cancelled",
+                               f"Your {dep.hire_hours}-hour hire on {_when_text(dep)} wasn't paid in time, so the "
+                               "driver was freed. You can book again.", url="/hire")
+                travel._set_status(db, dep, "cancelled", None)   # notifies the driver on the next pass
+                changed = True
+        elif dep.hire_status in ("searching", "offered") and travel._now() >= travel._aware(dep.departs_at) - STOP_LOOKING:
+            _no_driver(db, dep)
             changed = True
         elif dep.hire_status == "offered" and (travel._aware(dep.hire_offer_expires_at) or now) <= now:
             dep.hire_declined = json.dumps(sorted(_declined(dep) | {dep.hire_offer_driver_id}))
@@ -207,6 +260,7 @@ def hire_view(db: Session, dep: TravelDeparture) -> dict:
     return {"departure_id": dep.id, "hours": dep.hire_hours, "status": dep.hire_status,
             "starts_at": travel._iso(travel._aware(dep.departs_at)), "ends_at": travel._iso(_ends(dep)),
             "offer_expires_at": travel._iso(travel._aware(dep.hire_offer_expires_at)),
+            "pay_by": travel._iso(travel._aware(dep.hire_pay_by)),
             "offered_to": (db.get(User, driver.user_id).full_name if driver else None)}
 
 
@@ -297,6 +351,7 @@ def my_hires(current_user: User = Depends(get_current_user), db: Session = Depen
     for booking, dep in rows:
         view = travel.booking_view(db, booking)
         view["hire"] = hire_view(db, dep)
+        view["hire"]["driver"] = driver_contact(db, dep, booking)
         out.append(view)
     return out
 
@@ -350,6 +405,79 @@ def add_time(booking_id: int, payload: AddTimeIn, current_user: User = Depends(g
     return view
 
 
+CHAT_AFTER_END = timedelta(hours=6)
+
+
+def driver_contact(db: Session, dep: TravelDeparture, booking: TravelBooking) -> dict | None:
+    """After paying, the passenger can call their driver (and chat in the app)."""
+    if booking.status not in travel.CONFIRMED or not dep.driver_id or dep.status == "cancelled":
+        return None
+    driver = db.get(Driver, dep.driver_id)
+    user = db.get(User, driver.user_id) if driver else None
+    vehicle = db.get(Vehicle, dep.vehicle_id) if dep.vehicle_id else None
+    if user is None:
+        return None
+    return {"name": user.full_name, "phone": user.phone, "vehicle": vehicle_name(vehicle) if vehicle else None,
+            "plate": vehicle.plate_number if vehicle else None}
+
+
+def _chat_access(db: Session, departure_id: int, user: User) -> tuple[TravelDeparture, TravelBooking]:
+    dep = db.get(TravelDeparture, departure_id)
+    booking = _passenger_booking(db, dep) if dep is not None and dep.hire_hours else None
+    if booking is None:
+        raise HTTPException(status_code=404, detail="Hire not found.")
+    driver = db.get(Driver, dep.driver_id) if dep.driver_id else None
+    if user.id not in (booking.user_id, driver.user_id if driver else None):
+        raise HTTPException(status_code=404, detail="Hire not found.")
+    if booking.status not in travel.CONFIRMED or driver is None:
+        raise HTTPException(status_code=409, detail="The chat opens once the hire is paid.")
+    return dep, booking
+
+
+def _messages(db: Session, dep: TravelDeparture, user: User) -> list[dict]:
+    rows = db.scalars(select(HireMessage).where(HireMessage.departure_id == dep.id).order_by(HireMessage.id)).all()
+    names = {}
+    out = []
+    for m in rows:
+        if m.sender_user_id not in names:
+            sender = db.get(User, m.sender_user_id)
+            names[m.sender_user_id] = (sender.full_name or "").split()[0] if sender and sender.full_name else ""
+        out.append({"id": m.id, "body": m.body, "mine": m.sender_user_id == user.id,
+                    "sender": names[m.sender_user_id], "created_at": travel._iso(travel._aware(m.created_at))})
+    return out
+
+
+@router.get("/hire/{departure_id}/messages")
+def hire_messages(departure_id: int, current_user: User = Depends(get_current_user), db: Session = Depends(get_db)) -> dict:
+    dep, _booking = _chat_access(db, departure_id, current_user)
+    open_now = travel._now() < _ends(dep) + CHAT_AFTER_END and dep.status != "cancelled"
+    return {"messages": _messages(db, dep, current_user), "open": open_now}
+
+
+class ChatIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    body: str = Field(min_length=1, max_length=600)
+
+
+@router.post("/hire/{departure_id}/messages", status_code=201)
+def send_hire_message(departure_id: int, payload: ChatIn, current_user: User = Depends(get_current_user),
+                      db: Session = Depends(get_db)) -> dict:
+    dep, booking = _chat_access(db, departure_id, current_user)
+    if travel._now() >= _ends(dep) + CHAT_AFTER_END or dep.status == "cancelled":
+        raise HTTPException(status_code=409, detail="This chat has closed.")
+    body = " ".join(payload.body.split())[:600]
+    if not body:
+        raise HTTPException(status_code=422, detail="Type a message.")
+    db.add(HireMessage(departure_id=dep.id, sender_user_id=current_user.id, body=body))
+    driver = db.get(Driver, dep.driver_id)
+    to_driver = current_user.id == booking.user_id
+    first = (current_user.full_name or "").split()[0] if current_user.full_name else "EkiMove"
+    travel._notify(db, driver.user_id if to_driver else booking.user_id, f"Message from {first}", body[:140],
+                   url="/driver/travel" if to_driver else "/hire")
+    db.commit()
+    return {"messages": _messages(db, dep, current_user), "open": True}
+
+
 # Drivers ----------------------------------------------------------------------------------------------------
 
 def _my_driver(db: Session, user: User) -> Driver:
@@ -372,8 +500,7 @@ def my_offers(current_user: User = Depends(get_current_user), db: Session = Depe
         out.append({**hire_view(db, dep), "pickup_address": booking.pickup_address if booking else None,
                     "pickup_map_url": travel.booking_view(db, booking).get("pickup_map_url") if booking else None,
                     "passengers": booking.seats if booking else 1, "notes": dep.notes,
-                    "pay": str(travel._money(dep.private_price) + travel._money(booking.pickup_fee if booking else 0)),
-                    "paid": bool(booking and booking.status in travel.CONFIRMED)})
+                    "pay": str(travel._money(dep.private_price) + travel._money(booking.pickup_fee if booking else 0))})
     return out
 
 
@@ -392,14 +519,7 @@ def accept_offer(departure_id: int, current_user: User = Depends(get_current_use
     vehicle = next((v for d, v in listed_drivers(db) if d.id == driver.id), None)
     if vehicle is None:
         raise HTTPException(status_code=409, detail="You need an approved car listed for car hire.")
-    dep.driver_id, dep.vehicle_id = driver.id, vehicle.id
-    dep.seats_total = max(1, min(4, vehicle.capacity, dep.seats_total))
-    dep.hire_status, dep.hire_offer_driver_id, dep.hire_offer_expires_at = "accepted", None, None
-    booking = db.scalar(select(TravelBooking).where(TravelBooking.departure_id == dep.id).order_by(TravelBooking.id).limit(1))
-    if booking is not None:
-        travel._notify(db, booking.user_id, "Your car hire is confirmed",
-                       f"{current_user.full_name.split()[0]} will drive you for {dep.hire_hours} hours from "
-                       f"{_when_text(dep)}.", url="/hire")
+    confirm_driver(db, dep, driver, vehicle, None)
     travel._audit(db, current_user.id, "hire.accepted", "travel_departure", dep.id, f"Driver {driver.id} accepted.")
     db.commit()
     return hire_view(db, dep)
@@ -439,6 +559,34 @@ def admin_hire(_: User = Depends(require_staff("travel")), db: Session = Depends
                    "driver": (db.get(User, db.get(Driver, dep.driver_id).user_id).full_name if dep.driver_id else None)}
                   for dep in hires],
     }
+
+
+class AssignIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    driver_id: int
+
+
+@router.post("/admin/hire/{departure_id}/assign")
+def assign_driver(departure_id: int, payload: AssignIn, current_user: User = Depends(require_staff("travel")),
+                  db: Session = Depends(get_db)) -> dict:
+    """EkiMove picks the driver itself (they don't need to be ticked for hires)."""
+    advance_hires(db)
+    dep = db.get(TravelDeparture, departure_id, with_for_update=True)
+    if dep is None or dep.hire_hours is None:
+        raise HTTPException(status_code=404, detail="Hire not found.")
+    if dep.hire_status not in ("searching", "offered") or dep.status != "open":
+        raise HTTPException(status_code=409, detail="This hire already has a driver, or has ended.")
+    driver = db.get(Driver, payload.driver_id)
+    vehicle = db.scalar(select(Vehicle).where(Vehicle.driver_id == payload.driver_id, Vehicle.is_approved.is_(True),
+                                              Vehicle.vehicle_type.in_(("car", "standard"))).order_by(Vehicle.id).limit(1))
+    if driver is None or driver.verification_status != "approved" or vehicle is None:
+        raise HTTPException(status_code=422, detail="Choose an approved driver with an approved car.")
+    if not driver_free(db, driver.id, travel._aware(dep.departs_at), dep.hire_hours, skip_id=dep.id):
+        raise HTTPException(status_code=409, detail="That driver has another trip at that time.")
+    confirm_driver(db, dep, driver, vehicle, current_user)
+    travel._audit(db, current_user.id, "hire.assigned", "travel_departure", dep.id, f"Assigned to driver {driver.id}.")
+    db.commit()
+    return hire_view(db, dep)
 
 
 class SettingsIn(BaseModel):

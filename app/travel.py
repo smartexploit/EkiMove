@@ -259,8 +259,10 @@ def expire_holds(db: Session) -> None:
     from app.travel_card import checkout_in_progress  # avoid an import cycle
 
     cutoff = _now() - timedelta(minutes=HOLD_MINUTES)
-    stale = db.scalars(select(TravelBooking).where(TravelBooking.status == "awaiting_payment",
-                                                   TravelBooking.created_at < cutoff)).all()
+    # Car hires are paid after a driver accepts, so their payment time is handled in app.hourly_hire.
+    stale = db.scalars(select(TravelBooking).join(TravelDeparture, TravelDeparture.id == TravelBooking.departure_id)
+                       .where(TravelBooking.status == "awaiting_payment", TravelBooking.created_at < cutoff,
+                              TravelDeparture.hire_hours.is_(None))).all()
     for booking in stale:
         # Keep the seats while the student is in the middle of paying by card.
         if _money(booking.amount_paid) == 0 and not checkout_in_progress(db, booking.id):
@@ -498,7 +500,8 @@ def booking_view(db: Session, booking: TravelBooking, dep: TravelDeparture | Non
         "amount_total": str(_money(booking.amount_total)), "deposit_amount": str(_money(booking.deposit_amount)),
         "amount_paid": str(_money(booking.amount_paid)), "balance": str(balance(booking)),
         "due_now": str(due_now(booking)),
-        "hold_expires_at": (_iso(_aware(booking.created_at) + timedelta(minutes=HOLD_MINUTES))
+        "hold_expires_at": (_iso(_aware(dep.hire_pay_by)) if dep.hire_hours else
+                            _iso(_aware(booking.created_at) + timedelta(minutes=HOLD_MINUTES))
                             if booking.status == "awaiting_payment" and booking.created_at else None),
         "checked_in": booking.checked_in_at is not None, "checked_in_at": _iso(booking.checked_in_at),
         "share_with_school": booking.share_with_school, "matric_number": booking.matric_number,
@@ -529,7 +532,12 @@ def _payment_options() -> dict:
                 "account_name": settings.bank_transfer_account_name}
     from app.interswitch_payments import card_payments_enabled  # avoid an import cycle
 
-    return {"instant": instant_transfers_enabled(), "bank": bank, "card": card_payments_enabled()}
+    from app.instant_payments import paystack_configured  # avoid an import cycle
+
+    if paystack_configured():
+        # Paystack's checkout handles every payment (card, transfer, USSD): no manual bank details.
+        return {"paystack": True, "instant": False, "bank": None, "card": False}
+    return {"paystack": False, "instant": instant_transfers_enabled(), "bank": bank, "card": card_payments_enabled()}
 
 
 # ---------------------------------------------------------------- students

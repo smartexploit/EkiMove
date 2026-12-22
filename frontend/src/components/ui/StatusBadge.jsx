@@ -51,6 +51,14 @@ const STATUS = {
     cancelled: ['Cancelled', 'red'],
     expired: ['Expired', 'neutral'],
   },
+  hire: {
+    finding: ['Finding a driver', 'bright'],
+    awaiting_payment: ['Driver ready: pay now', 'gold'],
+    reserved: ['Extra time to pay', 'gold'],
+    paid: ['Paid', 'green'],
+    cancelled: ['Cancelled', 'red'],
+    expired: ['Not paid in time', 'neutral'],
+  },
   departure: {
     open: ['Open for booking', 'green'],
     closed: ['Booking closed', 'gold'],

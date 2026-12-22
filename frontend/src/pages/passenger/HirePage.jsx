@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { Clock } from 'lucide-react'
+import { Clock, Phone } from 'lucide-react'
+import { useSearchParams } from 'react-router-dom'
 
 import Alert from '../../components/ui/Alert.jsx'
 import AppShell from '../../layouts/AppShell.jsx'
 import PlaceField from '../../components/travel/PlaceField.jsx'
+import RequestChat from '../../components/travel/RequestChat.jsx'
 import { getStoredUser } from '../../services/authService.js'
-import { addHireTime, bookHire, getHireOptions, getMyHires, getMyTickets, quoteHire } from '../../services/travelService.js'
+import {
+  addHireTime, bookHire, getHireMessages, getHireOptions, getMyHires, getMyTickets, quoteHire, sendHireMessage,
+  verifyTicketPayment,
+} from '../../services/travelService.js'
 import { formatNaira } from '../../utils/format.js'
 import { MessageDriver, TicketCard } from './TravelPage.jsx'
 
@@ -26,10 +31,10 @@ function localMin(hours) {
 }
 
 const STATUS = {
-  searching: ['Finding your driver…', 'info'],
-  offered: ['Waiting for a driver to accept', 'info'],
-  accepted: ['Confirmed. Your driver is booked', 'success'],
-  no_driver: ['No driver could take this hire. Any money you paid will be refunded.', 'warning'],
+  searching: ['Finding your driver… You’ll pay once a driver accepts.', 'info'],
+  offered: ['Waiting for a driver to accept. You’ll pay once they do.', 'info'],
+  accepted: ['Confirmed. Your driver is booked. You can call or chat with them below.', 'success'],
+  no_driver: ['No driver could take this hire. Nothing was charged. Please try another time.', 'warning'],
   cancelled: ['Cancelled', 'warning'],
   done: ['Finished', 'success'],
 }
@@ -64,15 +69,42 @@ function AddTime({ ticket, rate, onAdded }) {
   )
 }
 
+/** After paying: the driver's name, car and number, and a chat in the app. */
+function DriverContact({ hire }) {
+  const [chat, setChat] = useState(null)
+  const [open, setOpen] = useState(false)
+  const load = useCallback(() => getHireMessages(hire.departure_id).then(setChat).catch(() => {}), [hire.departure_id])
+  useEffect(() => {
+    if (!open) return undefined
+    load()
+    const timer = window.setInterval(() => { if (document.visibilityState === 'visible') load() }, 10000)
+    return () => window.clearInterval(timer)
+  }, [open, load])
+  const d = hire.driver
+  return (
+    <div className="card stack stack-sm" aria-label="Your driver">
+      <p className="small"><strong>Your driver: {d.name}</strong>{d.vehicle ? ` · ${d.vehicle}` : ''}{d.plate ? ` · ${d.plate}` : ''}</p>
+      <div className="row">
+        {d.phone && <a className="btn btn-sm" href={`tel:${d.phone}`}><Phone size={16} aria-hidden="true" /> Call {d.name.split(' ')[0]}</a>}
+        <button type="button" className="btn btn-sm" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+          {open ? 'Hide chat' : `Chat with ${d.name.split(' ')[0]}`}
+        </button>
+      </div>
+      {open && chat && (
+        <RequestChat request={{ messages: chat.messages }} canSend={chat.open} note={false}
+          onSend={async (body) => setChat(await sendHireMessage(hire.departure_id, body))} />
+      )}
+    </div>
+  )
+}
+
 function HireStatus({ hire, ticket }) {
   const unpaid = ticket?.status === 'awaiting_payment'
   const extraDue = hire.status === 'accepted' && ticket?.status === 'reserved' && Number(ticket?.due_now) > 0
   const [text, tone] = extraDue
     ? [`Pay the extra ${naira(ticket.due_now)} for the time you added, using the details below.`, 'warning']
     : hire.status === 'accepted' && unpaid
-    ? ['Your driver has accepted. Pay now to keep your booking.', 'warning']
-    : ['searching', 'offered'].includes(hire.status) && unpaid
-    ? ['Pay now. We’re also asking a driver to accept your hire.', 'info']
+    ? ['A driver has accepted. Pay with Paystack below to confirm your hire.', 'warning']
     : STATUS[hire.status] || ['', 'info']
   return text ? <Alert tone={tone}>{text}</Alert> : null
 }
@@ -93,6 +125,9 @@ export default function HirePage() {
   const [hires, setHires] = useState([])
   const [payment, setPayment] = useState(null)
   const [rides, setRides] = useState([])
+  const [notice, setNotice] = useState('')
+  const [searchParams] = useSearchParams()
+  const returned = Number(searchParams.get('paid')) || 0
 
   const load = useCallback(() => Promise.all([getMyHires(), getMyTickets()])
     .then(([mine, tickets]) => {
@@ -105,6 +140,15 @@ export default function HirePage() {
     getHireOptions().then(setOptions).catch(() => setOptions({ enabled: false }))
     load()
   }, [load])
+  // Back from Paystack (?paid=…): check the payment now.
+  useEffect(() => {
+    if (!returned) return
+    verifyTicketPayment(returned)
+      .then((r) => setNotice(Number(r.credited) > 0 ? 'Payment received. Your hire is confirmed.'
+        : 'We haven’t received the payment yet. If you paid, it will show here within a few minutes.'))
+      .catch(() => setNotice('We couldn’t check the payment just now. If you paid, it will show here soon.'))
+      .finally(load)
+  }, [returned, load])
   const waiting = hires.some((h) => ['searching', 'offered'].includes(h.hire?.status))
   useEffect(() => {
     if (!waiting) return undefined
@@ -151,6 +195,7 @@ export default function HirePage() {
     <AppShell title="Car by the hour"
       description="A car and a verified EkiMove driver for as long as you need, anywhere in Ekiti: errands, events, visits, office runs. One price, paid in the app. EkiMove holds your money until the hire ends.">
       <div className="stack stack-lg">
+      <Alert tone="success">{notice}</Alert>
 
       {current.length > 0 && (
         <section className="stack" aria-labelledby="my-hires-title">
@@ -159,6 +204,7 @@ export default function HirePage() {
             <div key={h.id} className="stack stack-sm">
               <HireStatus hire={h.hire} ticket={h} />
               <TicketCard ticket={h} payment={payment} onChanged={load} />
+              {h.hire?.driver && <DriverContact hire={h.hire} />}
               <AddTime ticket={h} rate={options?.hourly_rate} onAdded={load} />
             </div>
           ))}
@@ -221,12 +267,13 @@ export default function HirePage() {
               <div className="door-total"><dt>Total</dt><dd>{naira(price.total)}</dd></div>
             </dl>
           )}
-          <p className="muted small">The app sends your hire to a free driver, who has {options.accept_minutes} minutes to
-            accept. If nobody can take it, you get all your money back. Cancel up to {options.refund_cutoff_hours} hours
-            before the start for a full refund.</p>
+          <p className="muted small">Book now and pay later: the app sends your hire to a free driver, who has
+            {' '}{options.accept_minutes} minutes to accept. Once a driver accepts, you pay with Paystack (card, transfer
+            or USSD) and can call or chat with them. Cancel up to {options.refund_cutoff_hours} hours before the start
+            for a full refund.</p>
           <Alert tone="error">{error}</Alert>
           <button type="submit" className="btn btn-primary btn-block" disabled={busy || !price}>
-            {busy ? 'Booking…' : price ? `Book for ${naira(price.total)}` : 'Drop your pickup pin to see the price'}
+            {busy ? 'Booking…' : price ? `Book for ${naira(price.total)} (pay later)` : 'Drop your pickup pin to see the price'}
           </button>
         </form>
       )}

@@ -5,7 +5,7 @@ import Alert from '../../components/ui/Alert.jsx'
 import StatusBadge from '../../components/ui/StatusBadge.jsx'
 import {
   driverCheckIn, driverDeclineRequest, driverOnMyWay, driverRequestMessage, driverSendOffer, driverTripStatus, getDriverRequests,
-  getMyBusTrips, acceptHireOffer, declineHireOffer, getHireOffers,
+  getMyBusTrips, acceptHireOffer, declineHireOffer, getHireOffers, getHireMessages, sendHireMessage,
 } from '../../services/travelService.js'
 import RequestChat from '../../components/travel/RequestChat.jsx'
 import { shareLocation } from '../../services/dispatchService.js'
@@ -166,7 +166,37 @@ function BusTrip({ trip, onChanged }) {
           <button type="button" className="btn btn-primary" disabled={busy} onClick={() => status('completed')}>{trip.hire_hours ? 'End hire' : 'We’ve arrived'}</button>
         )}
       </div>
+      {trip.hire_hours && trip.passengers.length > 0 && <HireChat departureId={trip.id} />}
     </article>
+  )
+}
+
+/** The chat with the passenger of a paid car hire (opens once they've paid). */
+function HireChat({ departureId }) {
+  const [open, setOpen] = useState(false)
+  const [chat, setChat] = useState(null)
+  const [error, setError] = useState('')
+  const load = useCallback(() => getHireMessages(departureId).then((c) => { setChat(c); setError('') })
+    .catch((err) => setError(err.message || 'The chat isn’t available.')), [departureId])
+  useEffect(() => {
+    if (!open) return undefined
+    load()
+    const timer = window.setInterval(whenVisible(load), 10000)
+    return () => window.clearInterval(timer)
+  }, [open, load])
+  return (
+    <div className="stack stack-sm">
+      <div>
+        <button type="button" className="btn btn-sm" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+          {open ? 'Hide chat' : 'Chat with the passenger'}
+        </button>
+      </div>
+      {open && error && <p className="muted small">{error}</p>}
+      {open && chat && (
+        <RequestChat request={{ messages: chat.messages }} canSend={chat.open} note={false}
+          onSend={async (body) => setChat(await sendHireMessage(departureId, body))} />
+      )}
+    </div>
   )
 }
 
@@ -320,7 +350,7 @@ function HireOffers({ onChanged }) {
             <p className="small">{o.passengers} {o.passengers === 1 ? 'person' : 'people'}
               {o.notes ? ` · ${o.notes.replace("Passenger's plan: ", 'Plan: ')}` : ''}</p>
             <p className="small"><strong>Hire price: ₦{Number(o.pay).toLocaleString('en-NG')}</strong>
-              {o.paid ? ' · Paid to EkiMove' : ' · Waiting for the passenger to pay'}</p>
+              {' · The passenger pays EkiMove with Paystack once you accept'}</p>
             <p className="muted small">Answer within {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}, or it goes to the next driver.</p>
             <div className="row">
               <button type="button" className="btn btn-primary" disabled={busy === o.departure_id || left === 0}

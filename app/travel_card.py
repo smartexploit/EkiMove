@@ -1,4 +1,6 @@
-"""Paying for student travel tickets through Interswitch checkout.
+"""Paying for travel tickets and car hires through a checkout page: Paystack or Interswitch.
+
+Paystack's checkout takes card, bank transfer and USSD. Interswitch's checkout page is the older option.
 
 Interswitch's checkout page takes cards and, where switched on for the
 merchant, bank transfer, USSD and wallets. Whatever the student uses, a
@@ -19,7 +21,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
@@ -50,7 +52,9 @@ def settle_checkout(db: Session, checkout: TravelCardCheckout) -> bool:
     """
     if checkout.status != "pending":
         return False
-    if not reference_paid(checkout.reference, checkout.amount, f"travel checkout {checkout.id}"):
+    paid = (paystack_paid(checkout.reference, checkout.amount) if checkout.provider == "paystack"
+            else reference_paid(checkout.reference, checkout.amount, f"travel checkout {checkout.id}"))
+    if not paid:
         return False
     claimed = db.execute(update(TravelCardCheckout).where(
         TravelCardCheckout.id == checkout.id, TravelCardCheckout.status == "pending",
@@ -62,7 +66,7 @@ def settle_checkout(db: Session, checkout: TravelCardCheckout) -> bool:
     booking = db.get(TravelBooking, checkout.booking_id)
     dep = db.get(TravelDeparture, booking.departure_id)
     amount = travel._money(checkout.amount)
-    reference = f"interswitch:{checkout.reference}"
+    reference = f"{checkout.provider}:{checkout.reference}"
 
     if booking.status == "expired" and dep.status == "open" \
             and travel.seats_taken(db, dep.id) + travel.seats_needed(dep, booking) <= dep.seats_total \
@@ -71,7 +75,8 @@ def settle_checkout(db: Session, checkout: TravelCardCheckout) -> bool:
 
     if booking.status in travel.ACTIVE:
         owed = travel.balance(booking)
-        travel.apply_payment(db, booking, amount, "card", reference, None)
+        travel.apply_payment(db, booking, amount, "card" if checkout.provider == "interswitch" else "paystack",
+                             reference, None)
         extra = amount - owed
     else:
         # Cancelled, or expired and the seats have gone: keep a record and refund it all.
@@ -94,9 +99,69 @@ def settle_checkout(db: Session, checkout: TravelCardCheckout) -> bool:
 def _payable_booking(db: Session, booking_id: int, user: User) -> tuple[TravelBooking, TravelDeparture]:
     booking = travel._my_booking(db, booking_id, user)
     dep = db.get(TravelDeparture, booking.departure_id)
-    if booking.status not in travel.ACTIVE or dep.status not in ("open", "closed"):
+    # A car hire can be paid once a driver is assigned, and extra time paid while it's running.
+    open_statuses = ("open", "closed", "departed") if dep.hire_hours else ("open", "closed")
+    if booking.status not in travel.ACTIVE or dep.status not in open_statuses:
         raise HTTPException(status_code=409, detail="This ticket can't be paid for any more.")
+    if dep.hire_hours and dep.hire_status != "accepted":
+        raise HTTPException(status_code=409, detail="You'll pay once a driver has accepted your hire.")
     return booking, dep
+
+
+def paystack_paid(reference: str, amount) -> bool:
+    """Paystack confirms the reference was paid in full, in Naira. Raises 503 if it can't be asked."""
+    from app.instant_payments import PaystackError, _naira_from_kobo, _paystack  # avoid an import cycle
+    try:
+        data = _paystack("GET", f"/transaction/verify/{reference}")
+    except PaystackError:
+        raise HTTPException(status_code=503, detail="We couldn't reach Paystack. Try again in a minute.") from None
+    return (data.get("status") == "success" and (data.get("currency") or "NGN") == "NGN"
+            and _naira_from_kobo(data.get("amount")) >= travel._money(amount))
+
+
+@router.post("/bookings/{booking_id}/paystack")
+def start_paystack_payment(booking_id: int, db: Session = Depends(get_db),
+                           user: User = Depends(get_current_user)) -> dict:
+    """Open Paystack's checkout (card, bank transfer or USSD) for what's due now."""
+    from app.config import settings
+    from app.instant_payments import PaystackError, _paystack, paystack_configured  # avoid an import cycle
+    if not paystack_configured():
+        raise HTTPException(status_code=503, detail="Online payment isn't available right now.")
+    travel.expire_holds(db)
+    booking, dep = _payable_booking(db, booking_id, user)
+    for earlier in db.scalars(select(TravelCardCheckout).where(
+            TravelCardCheckout.booking_id == booking.id, TravelCardCheckout.status == "pending",
+            TravelCardCheckout.provider == "paystack")).all():
+        if settle_checkout(db, earlier):
+            db.refresh(booking)
+    due = travel.due_now(booking)
+    if due <= 0:
+        return {"booking": travel.booking_view(db, booking), "authorization_url": None}
+    email = booking.ticket_email or user.email
+    if not email:
+        raise HTTPException(status_code=422, detail="Add an email to your profile so Paystack can send your receipt.")
+    reference = f"EKIMOVE-T{booking.id}-{uuid4().hex[:16].upper()}"
+    back = "/hire" if dep.hire_hours else "/travel"
+    try:
+        data = _paystack("POST", "/transaction/initialize", {
+            "email": email, "amount": int(due * 100), "currency": "NGN", "reference": reference,
+            "callback_url": f"{settings.frontend_url.rstrip('/')}{back}?paid={booking.id}",
+            "metadata": {"kind": "travel_booking", "booking_id": booking.id, "ticket": booking.ticket_code},
+        })
+    except PaystackError as exc:
+        raise HTTPException(status_code=502, detail=f"Paystack couldn't start the payment: {exc}") from None
+    db.add(TravelCardCheckout(booking_id=booking.id, amount=due, reference=reference, provider="paystack"))
+    travel._audit(db, user.id, "travel.paystack_started", "travel_booking", booking.id,
+                  f"Paystack checkout started for {travel._naira(due)} on ticket {booking.ticket_code}.")
+    db.commit()
+    return {"booking": travel.booking_view(db, booking), "authorization_url": data.get("authorization_url")}
+
+
+def settle_paystack_reference(db: Session, reference: str) -> bool:
+    """From Paystack's webhook: credit the checkout with this reference, if it's one of ours."""
+    checkout = db.scalar(select(TravelCardCheckout).where(TravelCardCheckout.reference == reference,
+                                                          TravelCardCheckout.provider == "paystack"))
+    return bool(checkout and settle_checkout(db, checkout))
 
 
 @router.post("/bookings/{booking_id}/card")
@@ -147,3 +212,21 @@ def verify_card_payment(booking_id: int, db: Session = Depends(get_db),
             credited += travel._money(checkout.amount)
     db.refresh(booking)
     return {"booking": travel.booking_view(db, booking), "credited": str(credited)}
+
+
+@router.get("/bookings/{booking_id}/ticket.pdf")
+def download_ticket(booking_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> Response:
+    """The passenger's ticket (or car hire) as a PDF with the EkiMove logo."""
+    from app.config import settings
+    from app.ticket_emails import _lines_and_rows  # avoid an import cycle
+    from app.ticket_pdf import ticket_pdf
+
+    booking = travel._my_booking(db, booking_id, user)
+    dep = db.get(TravelDeparture, booking.departure_id)
+    rows, notes = _lines_and_rows(db, booking, dep, "download")
+    support = settings.support_phone or settings.support_email or "hello@ekimove.com.ng"
+    title = f"Car by the hour · {dep.hire_hours} hours" if dep.hire_hours else f"Travel ticket · {dep.origin} to {dep.destination}"
+    pdf = ticket_pdf(title, booking.ticket_code, rows, notes,
+                     f"Help: {support} · EkiMove · {settings.company_legal_name} (RC {settings.company_rc_number})")
+    return Response(content=pdf, media_type="application/pdf", headers={
+        "Content-Disposition": f'attachment; filename="EkiMove-ticket-{booking.ticket_code}.pdf"'})

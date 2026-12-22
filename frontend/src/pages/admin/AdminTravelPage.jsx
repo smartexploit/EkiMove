@@ -11,7 +11,7 @@ import {
   getAdminPrivateRequests, getAdminPrivateRoutes, getManifest, setAdminPrivateDriver,
   getTravelOptions, saveAdminPrivateRoute, setAdminPrivateCar, setTravelOptions, getTravelReport, markTravelRefundPaid,
   messageTravellers, recordTravelPayment, setDepartureStatus, updateDeparture,
-  getAdminHire, saveHireSettings, setHireDriver,
+  getAdminHire, saveHireSettings, setHireDriver, assignHireDriver,
 } from '../../services/travelService.js'
 import { formatNaira } from '../../utils/format.js'
 import { travelTime } from '../../utils/travel.js'
@@ -896,6 +896,37 @@ const HIRE_STATUS = {
 }
 
 /** Car by the hour: the price rules, which drivers get hires, and the latest hires. */
+/** Pick the driver for a hire yourself (they don't need to be ticked for hires). */
+function AssignHire({ hire, drivers, onDone }) {
+  const [driverId, setDriverId] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function assign() {
+    setBusy(true)
+    setError('')
+    try {
+      await assignHireDriver(hire.departure_id, Number(driverId))
+      onDone()
+    } catch (err) {
+      setError(err.message || 'Could not assign the driver.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="stack stack-sm">
+      <div className="row">
+        <select className="select" value={driverId} onChange={(e) => setDriverId(e.target.value)} aria-label="Assign a driver">
+          <option value="">Assign a driver…</option>
+          {drivers.map((d) => <option key={d.driver_id} value={d.driver_id}>{d.name} · {d.car}</option>)}
+        </select>
+        <button type="button" className="btn btn-sm btn-primary" disabled={!driverId || busy} onClick={assign}>Assign</button>
+      </div>
+      <Alert tone="error">{error}</Alert>
+    </div>
+  )
+}
+
 function HourlyHire() {
   const [data, setData] = useState(null)
   const [form, setForm] = useState(null)
@@ -976,7 +1007,8 @@ function HourlyHire() {
           <article key={h.departure_id} className="card stack stack-sm">
             <p className="list-item-title">{h.hours} hours · {travelTime(h.starts_at)}</p>
             <p className="small">{HIRE_STATUS[h.status] || h.status}{h.driver ? ` · ${h.driver}` : ''}{h.offered_to ? ` · Offered to ${h.offered_to}` : ''}</p>
-            <p className="muted small">Passengers, payment and check-in are under Departures, like any trip.</p>
+            {['searching', 'offered'].includes(h.status) && <AssignHire hire={h} drivers={data.drivers} onDone={load} />}
+            <p className="muted small">The passenger pays with Paystack once a driver is assigned. Passengers, payment and check-in are under Departures, like any trip.</p>
           </article>
         ))}
       </section>

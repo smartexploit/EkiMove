@@ -46,14 +46,14 @@ def _when(value: datetime) -> str:
     return value.astimezone(LAGOS).strftime("%A %d %B %Y, %I:%M %p")
 
 
-def _send(to: str, subject: str, text: str, body_html: str) -> None:
+def _send(to: str, subject: str, text: str, body_html: str, attachments=None) -> None:
     from app.messaging import MessagingError, email_configured, send_email  # avoid an import cycle
 
     if not email_configured():
         logger.info("Ticket email not sent: no email service is set up.")
         return
     try:
-        send_email(to, subject, text, body_html)
+        send_email(to, subject, text, body_html, attachments)
     except MessagingError:
         logger.warning("Ticket email to a passenger could not be sent.")
 
@@ -104,7 +104,18 @@ def _lines_and_rows(db: Session, booking: TravelBooking, dep: TravelDeparture, k
 
     notes: list[str] = []
     owed = due_now(booking)
-    if booking.status == "awaiting_payment" and owed > 0:
+    from app.instant_payments import paystack_configured  # avoid an import cycle
+    if dep.hire_hours and booking.status == "awaiting_payment":
+        if dep.hire_status == "accepted":
+            notes.append(f"Your driver has accepted. Pay {_naira(owed)} with Paystack from your hire in the EkiMove "
+                         "app to confirm it.")
+        else:
+            notes.append("We're finding your driver now. You'll pay with Paystack once a driver accepts. Nothing is "
+                         "charged until then.")
+    elif booking.status == "awaiting_payment" and owed > 0 and paystack_configured():
+        notes.append(f"Your seat is held for 1 hour. Pay {_naira(owed)} with Paystack (card, transfer or USSD) "
+                     "from your ticket in the EkiMove app. It is confirmed automatically.")
+    elif booking.status == "awaiting_payment" and owed > 0:
         account = db.scalar(select(PassengerVirtualAccount).where(
             PassengerVirtualAccount.user_id == booking.user_id, PassengerVirtualAccount.is_active.is_(True)))
         where = (f"to your EkiMove account {account.account_number} ({account.bank_name}, {account.account_name})"
@@ -137,16 +148,18 @@ def queue_ticket_email(db: Session, booking: TravelBooking, kind: str) -> None:
     user = db.get(User, booking.user_id)
     rows, notes = _lines_and_rows(db, booking, dep, kind)
     first = (user.full_name or "there").split()[0] if user else "there"
+    what = f"car hire ({dep.hire_hours} hours)" if dep.hire_hours else f"ticket: {dep.origin} to {dep.destination}"
     if kind == "booked":
-        subject = f"Your EkiMove ticket {booking.ticket_code}: {dep.origin} to {dep.destination}"
-        intro = "Thank you for booking with EkiMove. Here is your ticket."
+        subject = f"Your EkiMove {what} · {booking.ticket_code}"
+        intro = ("Thank you for booking a car with EkiMove. Here are your hire details." if dep.hire_hours
+                 else "Thank you for booking with EkiMove. Here is your ticket.")
     elif booking.status == "paid":
         subject = f"Payment confirmed: ticket {booking.ticket_code} is fully paid"
         intro = "We've received your payment. Your seat is fully paid."
     else:
         subject = f"Deposit confirmed: ticket {booking.ticket_code}"
         intro = "We've received your deposit. Your seat is reserved."
-    link = f"{settings.frontend_url.rstrip('/')}/travel"
+    link = f"{settings.frontend_url.rstrip('/')}{'/hire' if dep.hire_hours else '/travel'}"
     support = settings.support_phone or settings.support_email or "hello@ekimove.com.ng"
     company = f"{settings.company_legal_name} (RC {settings.company_rc_number})"
 
@@ -179,4 +192,16 @@ def queue_ticket_email(db: Session, booking: TravelBooking, kind: str) -> None:
         f"<p style='font-size:13px;color:#5b6472;margin:16px 0 0'>Help: {esc(support)}<br>EkiMove · {esc(company)}</p>"
         "</div></div>"
     )
-    db.info.setdefault(PENDING_KEY, []).append((to, subject, text, body_html))
+    attachments = None
+    try:
+        from app.ticket_pdf import ticket_pdf  # avoid an import cycle
+
+        title = f"Car by the hour · {dep.hire_hours} hours" if dep.hire_hours else f"Travel ticket · {dep.origin} to {dep.destination}"
+        pdf = ticket_pdf(title, booking.ticket_code, rows, notes, f"Help: {support} · EkiMove · {company}")
+        attachments = [(f"EkiMove-ticket-{booking.ticket_code}.pdf", pdf, "application/pdf")]
+    except Exception:  # noqa: BLE001 - the email still goes without the PDF
+        logger.exception("Could not build the PDF ticket.")
+    body_html = body_html.replace("Open my ticket</a>", "Open my ticket</a><p style='font-size:13px;color:#5b6472;"
+                                  "margin:12px 0 0'>Your ticket is attached as a PDF to download or print.</p>", 1) \
+        if attachments else body_html
+    db.info.setdefault(PENDING_KEY, []).append((to, subject, text, body_html, attachments))

@@ -1123,6 +1123,8 @@ class TravelDeparture(Base):
     hire_offer_driver_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     hire_offer_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     hire_declined: Mapped[str | None] = mapped_column(Text, nullable=True)
+    # When a driver accepts, the passenger has until this time to pay, or the hire is cancelled.
+    hire_pay_by: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     departed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -1206,6 +1208,8 @@ class TravelCardCheckout(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     booking_id: Mapped[int] = mapped_column(ForeignKey("travel_bookings.id", ondelete="RESTRICT"), index=True)
+    # Who runs the checkout page: "interswitch" or "paystack".
+    provider: Mapped[str] = mapped_column(String(12), default="interswitch", server_default="interswitch", nullable=False)
     reference: Mapped[str] = mapped_column(String(60), unique=True, index=True)
     amount: Mapped[Decimal] = mapped_column(Numeric(12, 2))
     status: Mapped[str] = mapped_column(String(12), default="pending", nullable=False, index=True)
@@ -1225,4 +1229,16 @@ class TravelPayment(Base):
     method: Mapped[str] = mapped_column(String(24))          # bank_transfer / cash / card
     reference: Mapped[str | None] = mapped_column(String(120), nullable=True, unique=True)
     recorded_by_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class HireMessage(Base):
+    """A message between a passenger and the driver of their paid car-by-the-hour hire."""
+
+    __tablename__ = "hire_messages"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    departure_id: Mapped[int] = mapped_column(ForeignKey("travel_departures.id", ondelete="CASCADE"), index=True)
+    sender_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    body: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())

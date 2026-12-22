@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { goToInterswitch } from '../../utils/interswitch.js'
-import { ArrowRight, BadgeCheck, Bus, Car, Clock, Home, MapPin, Share2, ShieldCheck, Star, Ticket, Users, X } from 'lucide-react'
+import { ArrowRight, BadgeCheck, Bus, Car, Clock, Download, Home, MapPin, Share2, ShieldCheck, Star, Ticket, Users, X } from 'lucide-react'
 import AppShell from '../../layouts/AppShell.jsx'
 import PlaceField from '../../components/travel/PlaceField.jsx'
 import RequestChat from '../../components/travel/RequestChat.jsx'
@@ -12,12 +12,12 @@ import InstantTransfer from '../../components/payments/InstantTransfer.jsx'
 import SOSButton from '../../components/SOSButton.jsx'
 import LazyMap from '../../components/map/LazyMap.jsx'
 import { whenVisible } from '../../utils/whenVisible.js'
-import { getStoredUser } from '../../services/authService.js'
+import { downloadFile, getStoredUser } from '../../services/authService.js'
 import {
   acceptRequestOffer, bookPrivateCar, bookSeats, bookSharedSeats, checkSharedDay, cancelPrivateRequest, cancelTicket, changeTicketPickup, checkPrivateCar,
   createPrivateRequest, getDepartures, getMessageDrivers, getMyPrivateRequests, getPrivateRoutes, getRequestOffer, postQuote,
   sendRequestMessage, getMyTickets, shareBusTrip, stopSharingBusTrip,
-  startTicketCard, verifyTicketCard,
+  startTicketCard, verifyTicketCard, startPaystackPayment,
 } from '../../services/travelService.js'
 import { formatNaira } from '../../utils/format.js'
 import { travelTime } from '../../utils/travel.js'
@@ -475,8 +475,39 @@ function CardPay({ ticket, onPaid }) {
   )
 }
 
+/** Paystack's own checkout page: card, bank transfer or USSD. The ticket updates when Paystack confirms. */
+function PaystackPay({ ticket }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function pay() {
+    setBusy(true)
+    setError('')
+    try {
+      const result = await startPaystackPayment(ticket.id)
+      if (result.authorization_url) window.location.assign(result.authorization_url)
+      else window.location.reload()
+    } catch (err) {
+      setError(err.message || 'Could not open Paystack.')
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="card card-outline stack stack-sm">
+      <p className="small">Pay <strong className="money">{naira(ticket.due_now)}</strong> securely with Paystack:
+        card, bank transfer or USSD. Your ticket updates as soon as the payment goes through.</p>
+      <Alert tone="error">{error}</Alert>
+      <div>
+        <button type="button" className="btn btn-primary" disabled={busy} onClick={pay}>
+          {busy ? 'Opening Paystack…' : `Pay ${naira(ticket.due_now)} with Paystack`}
+        </button>
+      </div>
+    </div>
+  )
+}
+
 function PayPanel({ ticket, payment, onPaid }) {
   const [method, setMethod] = useState('transfer')
+  if (payment.paystack) return <PaystackPay ticket={ticket} />
   if (!payment.card) return <TransferPay ticket={ticket} payment={payment} onPaid={onPaid} />
   return (
     <div className="stack stack-sm">
@@ -672,7 +703,9 @@ export function TicketCard({ ticket, payment, onChanged }) {
   const [confirmCancel, setConfirmCancel] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const owes = Number(ticket.due_now) > 0 && ['awaiting_payment', 'reserved'].includes(ticket.status)
+  // A car hire is paid once its driver has accepted; until then there's nothing to pay.
+  const waitingForDriver = Boolean(dep.hire_hours) && dep.hire_status !== 'accepted'
+  const owes = !waitingForDriver && Number(ticket.due_now) > 0 && ['awaiting_payment', 'reserved'].includes(ticket.status)
   const live = ['awaiting_payment', 'reserved', 'paid'].includes(ticket.status)
 
   async function cancel() {
@@ -693,7 +726,9 @@ export function TicketCard({ ticket, payment, onChanged }) {
     <article className={`card stack ticket ${live ? '' : 'is-dim'}`}>
       <div className="ticket-head">
         <div className="stack stack-sm" style={{ minWidth: 0 }}>
-          <div><StatusBadge kind="ticket" status={ticket.status} /></div>
+          <div>{dep.hire_hours
+            ? <StatusBadge kind="hire" status={waitingForDriver && ticket.status === 'awaiting_payment' ? 'finding' : ticket.status} />
+            : <StatusBadge kind="ticket" status={ticket.status} />}</div>
           <h3 className="travel-route">
             {dep.hire_hours ? `Car by the hour · ${dep.hire_hours} hours`
               : <>{dep.origin} <ArrowRight size={18} aria-label="to" /> {dep.destination}</>}
@@ -736,8 +771,12 @@ export function TicketCard({ ticket, payment, onChanged }) {
       {ticket.ticket_email && (
         <p className="muted small">Ticket emailed to {ticket.ticket_email}.</p>
       )}
-      {ticket.status === 'awaiting_payment' && ticket.hold_expires_at && (
-        <Alert tone="warning">Pay {naira(ticket.due_now)} by {travelTime(ticket.hold_expires_at)} to keep your seat.</Alert>
+      {ticket.status === 'awaiting_payment' && ticket.hold_expires_at && !waitingForDriver && (
+        <Alert tone="warning">Pay {naira(ticket.due_now)} by {travelTime(ticket.hold_expires_at)}
+          {dep.hire_hours ? ' to keep your driver.' : ' to keep your seat.'}</Alert>
+      )}
+      {waitingForDriver && ['awaiting_payment'].includes(ticket.status) && (
+        <p className="muted small">You’ll pay {naira(ticket.due_now)} with Paystack once a driver accepts. Nothing is charged before then.</p>
       )}
       <Alert tone="error">{error}</Alert>
       {owes && (paying ? (
@@ -749,6 +788,15 @@ export function TicketCard({ ticket, payment, onChanged }) {
           </button>
         </div>
       ))}
+      {!['cancelled', 'expired'].includes(ticket.status) && (
+        <div>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => downloadFile(
+            `/api/v1/travel/bookings/${ticket.id}/ticket.pdf`, `EkiMove-ticket-${ticket.ticket_code}.pdf`,
+          ).catch((err) => setError(err.message || 'Could not download the ticket.'))}>
+            <Download size={16} aria-hidden="true" /> Download ticket (PDF)
+          </button>
+        </div>
+      )}
       {ticket.can_cancel && (
         confirmCancel ? (
           <div className="row">
@@ -1172,8 +1220,9 @@ export default function TravelPage() {
     }
   }, [])
 
-  // Back from Interswitch checkout (?ticket=…&txnref=…): check the payment now.
-  const returnedTicket = searchParams.get('txnref') ? Number(searchParams.get('ticket')) : 0
+  // Back from checkout (Interswitch: ?ticket=…&txnref=…, Paystack: ?paid=…): check the payment now.
+  const returnedTicket = searchParams.get('txnref') ? Number(searchParams.get('ticket'))
+    : Number(searchParams.get('paid')) || 0
   useEffect(() => {
     if (!returnedTicket) return undefined
     let active = true
@@ -1181,10 +1230,10 @@ export default function TravelPage() {
       .then((result) => {
         if (!active) return
         setNotice(Number(result.credited) > 0 ? 'Payment received. Your ticket is updated.'
-          : 'We haven’t received the card payment yet. If you paid, it will show here within a few minutes.')
+          : 'We haven’t received the payment yet. If you paid, it will show here within a few minutes.')
         load()
       })
-      .catch(() => active && setNotice('We couldn’t check the card payment just now. If you paid, it will show here soon.'))
+      .catch(() => active && setNotice('We couldn’t check the payment just now. If you paid, it will show here soon.'))
     return () => {
       active = false
     }
