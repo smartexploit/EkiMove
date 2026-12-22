@@ -13,32 +13,52 @@ function icon(kind, label) {
   })
 }
 
+const onCenterMode = (view) => Boolean(view)
+
 /**
  * A Leaflet map with markers ({ id, latitude, longitude, kind, label, popup })
  * and an optional trail (array of [lat, lng]). Fits everything in view the
  * first time, then keeps the view unless `follow` is set.
  */
-export default function LeafletMap({ config, markers = [], trail = [], height = 280, follow = false, label = 'Map', onPick = null }) {
+export default function LeafletMap({ config, markers = [], trail = [], height = 280, follow = false, label = 'Map', onPick = null,
+  view = null, onCenter = null }) {
   const box = useRef(null)
   const map = useRef(null)
   const layer = useRef(null)
   const fitted = useRef(false)
   const pickRef = useRef(onPick)
+  const centerRef = useRef(onCenter)
+  const firstView = useRef(view)
   const [ready, setReady] = useState(false)
 
   useEffect(() => {
     pickRef.current = onPick
-  }, [onPick])
+    centerRef.current = onCenter
+  }, [onPick, onCenter])
 
   useEffect(() => {
     if (!box.current || map.current) return undefined
-    map.current = L.map(box.current, { zoomControl: true, attributionControl: true, scrollWheelZoom: false })
-      .setView([config.center.latitude, config.center.longitude], 13)
-    L.tileLayer(config.tile_url, { attribution: config.attribution, maxZoom: 19 }).addTo(map.current)
+    const start = firstView.current
+    map.current = L.map(box.current, { zoomControl: true, attributionControl: true, scrollWheelZoom: Boolean(onCenterMode(start)) })
+      .setView(start ? [start.latitude, start.longitude] : [config.center.latitude, config.center.longitude],
+        start?.zoom || 13)
+    // {r}: sharper map images on phone screens (Geoapify serves @2x).
+    const url = config.tile_url.includes('geoapify.com') && !config.tile_url.includes('{r}')
+      ? config.tile_url.replace('{y}.png', '{y}{r}.png') : config.tile_url
+    L.tileLayer(url, { attribution: config.attribution, maxZoom: 20 }).addTo(map.current)
     layer.current = L.layerGroup().addTo(map.current)
     // Tap the map to choose a point (used for place pins in the console).
     map.current.on('click', (event) => pickRef.current?.(event.latlng))
-    map.current.whenReady(() => setReady(true))
+    // Pin-in-the-middle mode: the spot is wherever the map is centred.
+    map.current.on('moveend', () => {
+      const c = map.current?.getCenter()
+      if (c) centerRef.current?.({ lat: c.lat, lng: c.lng })
+    })
+    map.current.whenReady(() => {
+      setReady(true)
+      const c = map.current?.getCenter()
+      if (c) centerRef.current?.({ lat: c.lat, lng: c.lng })
+    })
     return () => {
       map.current?.remove()
       map.current = null
@@ -67,6 +87,12 @@ export default function LeafletMap({ config, markers = [], trail = [], height = 
       fitted.current = true
     }
   }, [ready, markers, trail, follow])
+
+  // Move the map when asked (a search result, "my location").
+  useEffect(() => {
+    if (!ready || !map.current || !view || view === firstView.current) return
+    map.current.setView([view.latitude, view.longitude], view.zoom || map.current.getZoom())
+  }, [ready, view])
 
   return <div ref={box} className="live-map" style={{ height }} role="img" aria-label={label} />
 }

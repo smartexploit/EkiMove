@@ -215,7 +215,7 @@ def describe_point(latitude: float, longitude: float, current_user: User = Depen
     """A street or landmark name for a dropped pin, to start the description."""
     if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
         raise HTTPException(status_code=422, detail="That spot isn't on the map.")
-    enforce_rate_limit("point-describe", f"user:{current_user.id}", 30, 600,
+    enforce_rate_limit("point-describe", f"user:{current_user.id}", 80, 600,
                        "Too many lookups. Please type a short description instead.")
     if not settings.geocoding_enabled:
         return {"label": None}

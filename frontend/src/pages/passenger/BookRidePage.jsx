@@ -596,8 +596,15 @@ export default function BookRidePage() {
       </Link>
       {dropping && (
         <DropPinSheet
-          title={dropping.field === 'origin_place_id' ? 'Drop your pickup pin' : 'Drop your destination pin'}
+          title={dropping.field === 'origin_place_id' ? 'Where should we pick you up?' : 'Where are you going?'}
+          question={dropping.field === 'origin_place_id' ? 'How will the driver find you?' : 'Anything to help find it?'}
           initial={dropping.current} allowHere={dropping.field === 'origin_place_id'}
+          places={places}
+          onPlace={(id) => {
+            const field = dropping.field
+            setDropping(null)
+            updateField({ target: { name: field, value: id } })
+          }}
           onCancel={() => setDropping(null)}
           onDone={(point) => {
             const field = dropping.field

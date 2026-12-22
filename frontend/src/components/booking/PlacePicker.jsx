@@ -52,11 +52,12 @@ export default function PlacePicker({
   const [streets, setStreets] = useState({ q: '', items: [] })
   const free = useMemo(() => (onDropPin && !googleOn && streets.q === term ? streets.items : []),
     [onDropPin, googleOn, streets, term])
+  // "Choose on the map" first, so it's easy to find above a long list of places.
   const options = useMemo(() => [
+    ...(onDropPin ? [{ type: 'drop' }] : []),
     ...results.map((r) => ({ type: 'place', ...r })),
     ...google.map((g) => ({ type: 'google', g })),
     ...free.map((f) => ({ type: 'street', f })),
-    ...(onDropPin ? [{ type: 'drop' }] : []),
   ], [results, google, free, onDropPin])
 
   useEffect(() => {
@@ -233,7 +234,7 @@ export default function PlacePicker({
           {results.length === 0 && google.length === 0 && free.length === 0 && (
             <li className="place-empty" role="presentation">
               No place matches “{query}”.{' '}
-              {onDropPin ? 'Try a nearby landmark or street, or drop a pin on the map below.' : 'Try a nearby landmark, junction or the area’s name.'}
+              {onDropPin ? 'Try a nearby landmark or street, or choose the spot on the map.' : 'Try a nearby landmark, junction or the area’s name.'}
             </li>
           )}
           {options.map((option, i) => {
@@ -289,7 +290,7 @@ export default function PlacePicker({
                 className={`place-option place-drop ${i === active ? 'is-active' : ''}`}>
                 <MapPin size={16} aria-hidden="true" />
                 <span>
-                  <span className="place-name">Not on the list? Drop a pin on the map</span>
+                  <span className="place-name">Choose on the map</span>
                   <span className="place-meta">Priced by distance</span>
                 </span>
               </li>

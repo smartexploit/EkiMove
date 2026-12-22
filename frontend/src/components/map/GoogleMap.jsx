@@ -61,7 +61,12 @@ function popupElement(text) {
  * the app can fall back to the plain map.
  */
 export default function GoogleMap({ config, markers = [], trail = [], height = 280, follow = false, label = 'Map',
-  onPick = null, onFail }) {
+  onPick = null, onFail, view = null, onCenter = null }) {
+  const centerRef = useRef(onCenter)
+  const firstView = useRef(view)
+  useEffect(() => {
+    centerRef.current = onCenter
+  }, [onCenter])
   const box = useRef(null)
   const map = useRef(null)
   const drawn = useRef([])
@@ -84,10 +89,13 @@ export default function GoogleMap({ config, markers = [], trail = [], height = 2
     loadGoogleMaps(config.google_key).then((maps) => {
       if (!active || !box.current || map.current) return
       map.current = new maps.Map(box.current, {
-        center: { lat: config.center.latitude, lng: config.center.longitude },
-        zoom: 13,
+        center: firstView.current
+          ? { lat: firstView.current.latitude, lng: firstView.current.longitude }
+          : { lat: config.center.latitude, lng: config.center.longitude },
+        zoom: firstView.current?.zoom || 13,
         mapId: config.google_map_id || undefined,
-        gestureHandling: 'cooperative',
+        // One finger moves the map when the pin stays in the middle.
+        gestureHandling: firstView.current ? 'greedy' : 'cooperative',
         clickableIcons: false,
         mapTypeControl: false,
         streetViewControl: false,
@@ -97,6 +105,11 @@ export default function GoogleMap({ config, markers = [], trail = [], height = 2
       // Tap the map to choose a point (drop a pin, set a place's pin).
       map.current.addListener('click', (event) => {
         if (event.latLng) pickRef.current?.({ lat: event.latLng.lat(), lng: event.latLng.lng() })
+      })
+      // Pin-in-the-middle mode: the spot is wherever the map is centred.
+      map.current.addListener('idle', () => {
+        const c = map.current?.getCenter()
+        if (c) centerRef.current?.({ lat: c.lat(), lng: c.lng() })
       })
       fitted.current = false
       setReady((n) => n + 1)
@@ -158,6 +171,13 @@ export default function GoogleMap({ config, markers = [], trail = [], height = 2
       fitted.current = true
     }
   }, [ready, markers, trail, follow, config])
+
+  // Move the map when asked (a search result, "my location").
+  useEffect(() => {
+    if (!ready || !map.current || !view || view === firstView.current) return
+    map.current.setCenter({ lat: view.latitude, lng: view.longitude })
+    if (view.zoom) map.current.setZoom(view.zoom)
+  }, [ready, view])
 
   return <div ref={box} className="live-map" style={{ height }} role="img" aria-label={label} />
 }

@@ -258,6 +258,12 @@ export default function SendPackagePage() {
           title={dropping.field === 'origin_place_id' ? 'Drop the pickup pin' : 'Drop the drop-off pin'}
           question={dropping.field === 'origin_place_id' ? 'How will the rider find the package?' : 'How will the rider find the recipient?'}
           initial={dropping.current} allowHere={dropping.field === 'origin_place_id'}
+          places={places}
+          onPlace={(id) => {
+            set(dropping.field, id)
+            set('size', '')
+            setDropping(null)
+          }}
           onCancel={() => setDropping(null)}
           onDone={(point) => {
             set(dropping.field, pinValue(point))
