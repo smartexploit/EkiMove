@@ -5,8 +5,10 @@ import './styles/ekimove.css'
 
 import App from './App.jsx'
 import { captureInstallPrompt } from './hooks/useInstallPrompt.js'
+import { keepAppUpdated } from './utils/appUpdates.js'
 
 captureInstallPrompt()
+keepAppUpdated()
 
 createRoot(document.getElementById('root')).render(
   <StrictMode>
