@@ -246,7 +246,7 @@ class Ride(Base):
 class Payment(Base):
     __tablename__ = "payments"
     __table_args__ = (
-        CheckConstraint("method IN ('bank_transfer', 'interswitch')", name="ck_payments_method"),
+        CheckConstraint("method IN ('bank_transfer', 'interswitch', 'paystack')", name="ck_payments_method"),
         CheckConstraint("status IN ('pending', 'awaiting_confirmation', 'confirmed', 'rejected', 'refunded')", name="ck_payments_status"),
         CheckConstraint("amount >= 0", name="ck_payments_amount_nonnegative"),
     )

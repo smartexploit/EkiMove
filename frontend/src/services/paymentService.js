@@ -54,3 +54,12 @@ export async function cancelRide(requestId, reason) {
     body: JSON.stringify(reason ? { reason } : {}),
   })
 }
+
+/** Paystack checkout for a ride: returns { payment, authorization_url }. */
+export async function startRidePaystack(rideId) {
+  return apiRequest(`/api/v1/payments/rides/${rideId}/paystack`, { method: 'POST' })
+}
+
+export async function verifyRidePaystack(rideId) {
+  return apiRequest(`/api/v1/payments/rides/${rideId}/paystack/verify`, { method: 'POST' })
+}

@@ -11,6 +11,7 @@ const EMPTY = {
   support: { phone: null, email: null, whatsapp: null },
   instant_transfers: { enabled: false },
   card_payments: { enabled: false },
+  paystack_checkout: { enabled: false },
   cancellation: { free_seconds: 120, fee_motorcycle: 0, fee_car: 0 },
 }
 
@@ -27,6 +28,7 @@ function loadBusinessInfo() {
           support: { ...EMPTY.support, ...(data?.support || {}) },
           instant_transfers: { ...EMPTY.instant_transfers, ...(data?.instant_transfers || {}) },
           card_payments: { ...EMPTY.card_payments, ...(data?.card_payments || {}) },
+          paystack_checkout: { ...EMPTY.paystack_checkout, ...(data?.paystack_checkout || {}) },
           cancellation: { ...EMPTY.cancellation, ...(data?.cancellation || {}) },
         }
         return cached

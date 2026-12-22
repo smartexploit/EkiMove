@@ -8,7 +8,7 @@ import { getReceipt } from '../../services/tripService.js'
 import { formatDateTime, formatNaira } from '../../utils/format.js'
 import { vehicleLabel } from '../../utils/vehicles.js'
 
-const METHOD = { bank_transfer: 'Bank transfer', interswitch: 'Card (Interswitch)' }
+const METHOD = { bank_transfer: 'Bank transfer', interswitch: 'Card (Interswitch)', paystack: 'Paystack' }
 
 export default function ReceiptPage() {
   const { rideId } = useParams()

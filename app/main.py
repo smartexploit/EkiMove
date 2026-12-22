@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Literal
 from app.payments import router as payments_router
 from app.interswitch_payments import router as interswitch_payments_router
-from app.instant_payments import instant_transfers_enabled, router as instant_payments_router
+from app.instant_payments import instant_transfers_enabled, paystack_configured, router as instant_payments_router
 from app.interswitch_payments import card_payments_enabled
 from app.cancellations import router as cancellations_router
 from app import notifications, promos
@@ -132,6 +132,8 @@ async def database_busy(request: Request, exc: PoolTimeoutError) -> JSONResponse
 app.include_router(driver_applications_router)
 app.include_router(admin_driver_verification_router)
 app.include_router(payments_router)
+from app.ride_paystack import router as ride_paystack_router  # noqa: E402
+app.include_router(ride_paystack_router)
 app.include_router(google_maps_router)
 app.include_router(staff_cards_router)
 app.include_router(staff_cards_public_router)
@@ -653,7 +655,8 @@ def database_health_check() -> dict[str, str]:
 def payment_policy() -> dict[str, object]:
     """Expose supported payment methods and confirmation rules."""
     return {
-        "supported_methods": ["bank_transfer", "interswitch"] if card_payments_enabled() else ["bank_transfer"],
+        "supported_methods": (["paystack"] if paystack_configured()
+                              else ["bank_transfer", "interswitch"] if card_payments_enabled() else ["bank_transfer"]),
         "cash_enabled": False,
         "instant_transfers_enabled": instant_transfers_enabled(),
         "confirmation_rule": "server_side_provider_verification_or_authorized_reconciliation",
@@ -676,6 +679,8 @@ def business_info() -> dict[str, object]:
     return {
         "instant_transfers": {"enabled": instant_transfers_enabled()},
         "card_payments": {"enabled": card_payments_enabled()},
+        # When on, rides, tickets and hires are paid only through Paystack's checkout.
+        "paystack_checkout": {"enabled": paystack_configured()},
         "cancellation": {
             "free_seconds": settings.cancellation_free_seconds,
             "fee_motorcycle": settings.cancellation_fee_motorcycle,

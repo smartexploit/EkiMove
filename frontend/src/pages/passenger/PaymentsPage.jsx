@@ -16,6 +16,8 @@ import {
   submitTransferReference,
   initiateInterswitchPayment,
   verifyInterswitchPayment,
+  startRidePaystack,
+  verifyRidePaystack,
 } from '../../services/paymentService.js'
 import { formatNaira } from '../../utils/format.js'
 import Select from '../../components/ui/Select.jsx'
@@ -62,6 +64,78 @@ function BankDetails({ amount }) {
         </div>
       )}
     </dl>
+  )
+}
+
+/** Paystack's checkout: card, bank transfer or USSD. The only option when Paystack is set up. */
+function PaystackRidePay({ rideId, amount, payment, onPayment }) {
+  const [busy, setBusy] = useState('')
+  const [error, setError] = useState('')
+  const [note, setNote] = useState('')
+  const paid = payment?.status === 'confirmed'
+  const transferBeingChecked = payment?.method === 'bank_transfer' && payment?.status === 'awaiting_confirmation'
+
+  async function pay() {
+    setBusy('pay')
+    setError('')
+    try {
+      const result = await startRidePaystack(rideId)
+      onPayment(result.payment)
+      if (result.authorization_url) {
+        setNote('Taking you to Paystack…')
+        window.location.assign(result.authorization_url)
+        return
+      }
+      setNote(result.payment?.status === 'confirmed' ? 'This ride is already paid.' : '')
+    } catch (err) {
+      setError(err.message || 'Couldn’t start the payment. Try again.')
+    }
+    setBusy('')
+  }
+
+  async function check() {
+    setBusy('check')
+    setError('')
+    try {
+      const result = await verifyRidePaystack(rideId)
+      onPayment(result)
+      setNote(result.status === 'confirmed' ? 'Payment received. Your ride is paid.'
+        : 'We haven’t received this payment yet. If you’ve just paid, check again in a minute.')
+    } catch (err) {
+      setError(err.message || 'Couldn’t check the payment.')
+    }
+    setBusy('')
+  }
+
+  if (!rideId) return <Alert tone="warning">Choose the ride you’re paying for at the top first.</Alert>
+  if (paid) return <Alert tone="success">This ride is paid. Your driver can start the trip.</Alert>
+  if (transferBeingChecked) {
+    return (
+      <Alert tone="info">
+        You’ve already sent a bank transfer for this ride ({payment.transfer_reference}), and the EkiMove team
+        is checking it. Please don’t pay again.
+      </Alert>
+    )
+  }
+  return (
+    <div className="card stack">
+      <Alert tone="error">{error}</Alert>
+      {note && <p className="small" role="status">{note}</p>}
+      <p>
+        Pay <strong>{amount != null ? formatNaira(amount) : 'your fare'}</strong> securely with Paystack: card,
+        bank transfer or USSD. Your ride is marked paid as soon as the payment goes through.
+      </p>
+      <div className="row">
+        <button type="button" className="btn btn-primary" onClick={pay} disabled={Boolean(busy)}>
+          {busy === 'pay' ? 'Opening Paystack…' : `Pay ${amount != null ? formatNaira(amount) : ''} with Paystack`}
+        </button>
+        {payment?.method === 'paystack' && (
+          <button type="button" className="btn" onClick={check} disabled={Boolean(busy)}>
+            {busy === 'check' ? 'Checking…' : 'I’ve paid: check now'}
+          </button>
+        )}
+      </div>
+    </div>
   )
 }
 
@@ -147,7 +221,25 @@ export default function PaymentsPage() {
       active = false
     }
   }, [returnedRef, effectiveRideId])
-  const { instant_transfers: instant, card_payments: card } = useBusinessInfo()
+  const { instant_transfers: instant, card_payments: card, paystack_checkout: paystackInfo } = useBusinessInfo()
+  const paystackOn = Boolean(paystackInfo?.enabled)
+  // Back from Paystack (?paid=1): check the payment straight away.
+  const returnedPaystack = searchParams.get('paid') === '1' || Boolean(searchParams.get('reference'))
+  useEffect(() => {
+    if (!paystackOn || !returnedPaystack || !effectiveRideId) return undefined
+    let active = true
+    verifyRidePaystack(Number(effectiveRideId))
+      .then((result) => {
+        if (!active) return
+        setPayment(result)
+        setMessage(result.status === 'confirmed' ? 'Payment received. Your ride is paid.'
+          : 'We haven’t received this payment yet. If you paid, tap “I’ve paid: check now” in a minute.')
+      })
+      .catch(() => {})
+    return () => {
+      active = false
+    }
+  }, [paystackOn, returnedPaystack, effectiveRideId])
   const cardOn = Boolean(card?.enabled)
   const [instantUnavailable, setInstantUnavailable] = useState(false)
   const instantOn = Boolean(instant?.enabled) && !instantUnavailable
@@ -336,6 +428,10 @@ export default function PaymentsPage() {
               </Select>
             </label>
 
+            {paystackOn ? (
+              <PaystackRidePay rideId={effectiveRideId ? Number(effectiveRideId) : null} amount={amountDue}
+                payment={currentPayment || (isPaid ? { status: 'confirmed' } : null)} onPayment={setPayment} />
+            ) : (<>
             {cardOn && (
             <fieldset className="choice-list">
               <legend className="choice-legend">Payment method</legend>
@@ -531,6 +627,7 @@ export default function PaymentsPage() {
                 </div>
               </>
             )}
+            </>)}
           </div>
 
           <aside className="stack" aria-live="polite">
@@ -555,7 +652,8 @@ export default function PaymentsPage() {
                   </div>
                   <div>
                     <dt>Method</dt>
-                    <dd>{currentPayment.method === 'interswitch' ? 'Interswitch checkout' : 'Bank transfer'}</dd>
+                    <dd>{currentPayment.method === 'interswitch' ? 'Interswitch checkout'
+                      : currentPayment.method === 'paystack' ? 'Paystack' : 'Bank transfer'}</dd>
                   </div>
                   {currentPayment.transfer_reference && (
                     <div>
@@ -569,7 +667,9 @@ export default function PaymentsPage() {
 
 
             <Alert tone="warning">
-              {currentPayment?.method === 'interswitch' || method === 'interswitch'
+              {paystackOn
+                ? "Only pay through the Paystack button on this page. EkiMove marks your ride paid after checking with Paystack, never from a screenshot."
+                : currentPayment?.method === 'interswitch' || method === 'interswitch'
                 ? "A checkout success message isn't proof of payment. EkiMove confirms it only after checking with Interswitch."
                 : instantOn
                   ? "Only pay into your own EkiMove account number shown here. Your ride is marked paid when the money arrives, not from a screenshot."

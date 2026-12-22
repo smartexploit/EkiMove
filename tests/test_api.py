@@ -3032,6 +3032,85 @@ def test_webhook_confirms_an_existing_pending_payment(client, paystack):
     assert payment["status"] == "confirmed"
 
 
+def test_a_ride_is_paid_with_paystack_checkout_and_confirmed_only_after_checking_with_paystack(client, paystack):
+    passenger_headers, _, request_id = create_assigned_ride(client)
+    ride_id = get_ride_id_from_request(client, request_id, passenger_headers)
+    fare = _ride_fare(client, passenger_headers, request_id)
+    info = client.get("/api/v1/business-info").json()
+    assert info["paystack_checkout"] == {"enabled": True}
+    url = f"/api/v1/payments/rides/{ride_id}/paystack"
+    # Paystack needs an email for the receipt.
+    with session_for(client) as db:
+        user = db.scalar(select(User).where(User.phone == "08000000001"))
+        user.email = None
+        db.commit()
+    assert client.post(url, headers=passenger_headers).status_code == 422
+    with session_for(client) as db:
+        user = db.scalar(select(User).where(User.phone == "08000000001"))
+        user.email = "bisi@example.com"
+        db.commit()
+    # Someone else's ride can't be paid from their account.
+    other = login(client, "08000000002", "Second-Test-Password-2!")
+    assert client.post(url, headers=other).status_code == 404
+    started = client.post(url, headers=passenger_headers)
+    assert started.status_code == 200, started.text
+    body = started.json()
+    first = paystack.initialized[-1]
+    assert body["authorization_url"] == f"https://checkout.paystack.com/{first['reference']}"
+    assert first["reference"].startswith(f"EKIMOVE-R{ride_id}-") and first["amount"] == int(fare * 100)
+    assert first["email"] == "bisi@example.com" and first["metadata"] == {"kind": "ride", "ride_id": ride_id}
+    assert first["callback_url"].endswith(f"/payments?rideId={ride_id}&paid=1")
+    assert body["payment"]["method"] == "paystack" and body["payment"]["status"] == "pending"
+    # Not paid yet: checking leaves it pending; a second checkout gets a fresh reference.
+    paystack.transactions[first["reference"]] = {"status": "abandoned", "amount": int(fare * 100), "currency": "NGN"}
+    verify = f"{url}/verify"
+    assert client.post(verify, headers=passenger_headers).json()["status"] == "pending"
+    client.post(url, headers=passenger_headers)
+    second = paystack.initialized[-1]
+    assert second["reference"] != first["reference"]
+    # A short payment, or one for another ride, doesn't count.
+    paystack.transactions[second["reference"]] = {"status": "success", "amount": int(fare * 100) - 100,
+                                                  "currency": "NGN", "metadata": {"ride_id": ride_id}}
+    assert client.post(verify, headers=passenger_headers).json()["status"] == "pending"
+    paystack.transactions[second["reference"]] = {"status": "success", "amount": int(fare * 100),
+                                                  "currency": "NGN", "metadata": {"ride_id": ride_id + 99}}
+    assert client.post(verify, headers=passenger_headers).json()["status"] == "pending"
+    # Paid: the webhook is checked with Paystack, then the ride is paid.
+    paystack.transactions[second["reference"]] = {"status": "success", "amount": int(fare * 100),
+                                                  "currency": "NGN", "metadata": {"ride_id": ride_id}}
+    hook = _signed_webhook(client, {"event": "charge.success", "data": {"reference": second["reference"],
+                                                                        "amount": 1}})
+    assert hook.json() == {"status": "matched"}
+    payment = client.get(f"/api/v1/payments/rides/{ride_id}", headers=passenger_headers).json()
+    assert payment["status"] == "confirmed" and payment["method"] == "paystack"
+    # Paid already: no new checkout, and the same webhook twice is harmless.
+    again = client.post(url, headers=passenger_headers).json()
+    assert again["authorization_url"] is None and again["payment"]["status"] == "confirmed"
+    assert _signed_webhook(client, {"event": "charge.success", "data": {"reference": second["reference"]}}
+                           ).json() == {"status": "matched"}
+    # A made-up reference is ignored.
+    assert _signed_webhook(client, {"event": "charge.success", "data": {"reference": "EKIMOVE-R1-NOTREAL"}}
+                           ).json() == {"status": "ignored"}
+
+
+def test_an_earlier_paid_paystack_page_is_found_before_a_new_checkout(client, paystack):
+    passenger_headers, _, request_id = create_assigned_ride(client)
+    ride_id = get_ride_id_from_request(client, request_id, passenger_headers)
+    fare = _ride_fare(client, passenger_headers, request_id)
+    with session_for(client) as db:
+        db.scalar(select(User).where(User.phone == "08000000001")).email = "bisi@example.com"
+        db.commit()
+    url = f"/api/v1/payments/rides/{ride_id}/paystack"
+    client.post(url, headers=passenger_headers)
+    first = paystack.initialized[-1]["reference"]
+    paystack.transactions[first] = {"status": "success", "amount": int(fare * 100), "currency": "NGN",
+                                    "metadata": {"ride_id": ride_id}}
+    count = len(paystack.initialized)
+    again = client.post(url, headers=passenger_headers).json()
+    assert again["authorization_url"] is None and again["payment"]["status"] == "confirmed"
+    assert len(paystack.initialized) == count  # no second checkout was opened
+
+
 def test_wrong_amount_is_kept_for_admin_review_then_resolved(client, paystack):
     passenger_headers, admin_headers, request_id = create_assigned_ride(client)
     ride_id = get_ride_id_from_request(client, request_id, passenger_headers)
