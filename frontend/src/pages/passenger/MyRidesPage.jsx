@@ -190,7 +190,7 @@ function BookedTrips() {
               <Link className="list-item" to={local ? '/hire' : '/travel'} style={{ color: 'inherit', textDecoration: 'none' }}>
                 <div className="list-item-main">
                   <p className="list-item-title">
-                    {dep.hire_hours ? `Car by the hour · ${dep.hire_hours} hours`
+                    {dep.hire_hours ? `Car by the hour · ${dep.hire_hours} hour${dep.hire_hours === 1 ? '' : 's'}`
                       : dep.local_ride ? `Car ride: ${dep.origin} to ${dep.destination}` : `${dep.origin} to ${dep.destination}`}
                   </p>
                   <p className="list-item-meta">

@@ -148,7 +148,7 @@ def queue_ticket_email(db: Session, booking: TravelBooking, kind: str) -> None:
     user = db.get(User, booking.user_id)
     rows, notes = _lines_and_rows(db, booking, dep, kind)
     first = (user.full_name or "there").split()[0] if user else "there"
-    what = f"car hire ({dep.hire_hours} hours)" if dep.hire_hours else f"ticket: {dep.origin} to {dep.destination}"
+    what = f"car hire ({dep.hire_hours} hour{'' if dep.hire_hours == 1 else 's'})" if dep.hire_hours else f"ticket: {dep.origin} to {dep.destination}"
     if kind == "booked":
         subject = f"Your EkiMove {what} · {booking.ticket_code}"
         intro = ("Thank you for booking a car with EkiMove. Here are your hire details." if dep.hire_hours
@@ -196,7 +196,7 @@ def queue_ticket_email(db: Session, booking: TravelBooking, kind: str) -> None:
     try:
         from app.ticket_pdf import ticket_pdf  # avoid an import cycle
 
-        title = f"Car by the hour · {dep.hire_hours} hours" if dep.hire_hours else f"Travel ticket · {dep.origin} to {dep.destination}"
+        title = f"Car by the hour · {dep.hire_hours} hour{'' if dep.hire_hours == 1 else 's'}" if dep.hire_hours else f"Travel ticket · {dep.origin} to {dep.destination}"
         pdf = ticket_pdf(title, booking.ticket_code, rows, notes, f"Help: {support} · EkiMove · {company}")
         attachments = [(f"EkiMove-ticket-{booking.ticket_code}.pdf", pdf, "application/pdf")]
     except Exception:  # noqa: BLE001 - the email still goes without the PDF

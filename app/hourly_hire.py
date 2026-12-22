@@ -46,7 +46,7 @@ DEFAULTS = {
     "accept_minutes": 15,          # how long a driver has to accept or decline
     "min_notice_hours": 2,
 }
-DURATIONS = (2, 3, 4, 6, 10)
+DURATIONS = (1, 2, 3, 4, 6, 10)
 FULL_DAY = 10
 TOWN_RADIUS_KM = 10                # pins within this of Ado-Ekiti's centre have no pickup charge
 MAX_PICKUP_KM = 90                 # Ekiti only
@@ -88,7 +88,7 @@ def pickup_charge(lat: float, lng: float, settings: dict) -> tuple[Decimal, floa
 
 def quote(hours: int, lat: float, lng: float, settings: dict) -> dict:
     if hours not in DURATIONS:
-        raise HTTPException(status_code=422, detail="Choose 2, 3, 4, 6 or 10 hours.")
+        raise HTTPException(status_code=422, detail="Choose 1, 2, 3, 4, 6 or 10 hours.")
     charged = charged_hours(hours, settings)
     hire = travel._money(Decimal(settings["hourly_rate"]) * charged)
     pickup, extra_km = pickup_charge(lat, lng, settings)
@@ -166,7 +166,7 @@ def offer_next(db: Session, dep: TravelDeparture) -> None:
     user = db.get(User, driver.user_id)
     if user is not None:
         travel._notify(db, user.id, "Car hire request",
-                       f"{dep.hire_hours} hours from {_when_text(dep)}. Accept or decline within {minutes} minutes.",
+                       f"{dep.hire_hours} hour{'' if dep.hire_hours == 1 else 's'} from {_when_text(dep)}. Accept or decline within {minutes} minutes.",
                        url="/driver/travel")
 
 
@@ -199,11 +199,11 @@ def confirm_driver(db: Session, dep: TravelDeparture, driver: Driver, vehicle: V
     if booking is not None:
         pay_by = f"{dep.hire_pay_by.astimezone(travel.LAGOS):%I:%M %p}".lstrip("0")
         travel._notify(db, booking.user_id, "A driver is ready: pay to confirm",
-                       f"{first} will drive you for {dep.hire_hours} hours from {_when_text(dep)}. "
+                       f"{first} will drive you for {dep.hire_hours} hour{'' if dep.hire_hours == 1 else 's'} from {_when_text(dep)}. "
                        f"Pay {travel._naira(travel.due_now(booking))} with Paystack by {pay_by} to confirm.", url="/hire")
     if by_admin is not None and user is not None:
         travel._notify(db, user.id, "EkiMove gave you a car hire",
-                       f"{dep.hire_hours} hours from {_when_text(dep)}. See Travel trips.", url="/driver/travel")
+                       f"{dep.hire_hours} hour{'' if dep.hire_hours == 1 else 's'} from {_when_text(dep)}. See Travel trips.", url="/driver/travel")
 
 
 def _when_text(dep: TravelDeparture) -> str:

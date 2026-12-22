@@ -225,7 +225,7 @@ def download_ticket(booking_id: int, db: Session = Depends(get_db), user: User =
     dep = db.get(TravelDeparture, booking.departure_id)
     rows, notes = _lines_and_rows(db, booking, dep, "download")
     support = settings.support_phone or settings.support_email or "hello@ekimove.com.ng"
-    title = f"Car by the hour · {dep.hire_hours} hours" if dep.hire_hours else f"Travel ticket · {dep.origin} to {dep.destination}"
+    title = f"Car by the hour · {dep.hire_hours} hour{'' if dep.hire_hours == 1 else 's'}" if dep.hire_hours else f"Travel ticket · {dep.origin} to {dep.destination}"
     pdf = ticket_pdf(title, booking.ticket_code, rows, notes,
                      f"Help: {support} · EkiMove · {settings.company_legal_name} (RC {settings.company_rc_number})")
     return Response(content=pdf, media_type="application/pdf", headers={

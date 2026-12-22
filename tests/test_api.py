@@ -10117,8 +10117,10 @@ def test_car_by_the_hour_prices_hours_full_day_and_pickup_outside_ado(client):
     assert client.get("/api/v1/hire/options").json()["enabled"] is False  # no driver listed yet
     _list_for_hire(client, admin, _driver_id(client))
     options = client.get("/api/v1/hire/options").json()
-    assert options["enabled"] is True and options["hourly_rate"] == "15000.00" and options["durations"] == [2, 3, 4, 6, 10]
+    assert options["enabled"] is True and options["hourly_rate"] == "15000.00" and options["durations"] == [1, 2, 3, 4, 6, 10]
     ado = {"pickup_latitude": 7.6233, "pickup_longitude": 5.2214}
+    one = client.post("/api/v1/hire/quote", json={"hours": 1, **ado}).json()
+    assert one["total"] == "15000.00" and one["km_included"] == 15
     three = client.post("/api/v1/hire/quote", json={"hours": 3, **ado}).json()
     assert three["total"] == "45000.00" and three["pickup_fee"] == "0.00" and three["km_included"] == 45
     day = client.post("/api/v1/hire/quote", json={"hours": 10, **ado}).json()

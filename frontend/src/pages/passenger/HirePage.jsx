@@ -165,7 +165,7 @@ export default function HirePage() {
     return () => { live = false }
   }, [hours, pin])
 
-  const durations = useMemo(() => options?.durations || [2, 3, 4, 6, 10], [options])
+  const durations = useMemo(() => options?.durations || [1, 2, 3, 4, 6, 10], [options])
 
   async function submit(event) {
     event.preventDefault()
@@ -234,7 +234,7 @@ export default function HirePage() {
             <div className="hire-hours" role="group">
               {durations.map((h) => (
                 <button key={h} type="button" className="pill" aria-pressed={hours === h} onClick={() => setHours(h)}>
-                  {h === options.full_day_hours ? 'Full day' : `${h} hours`}
+                  {h === options.full_day_hours ? 'Full day' : h === 1 ? '1 hour' : `${h} hours`}
                 </button>
               ))}
             </div>
@@ -262,7 +262,7 @@ export default function HirePage() {
 
           {price && (
             <dl className="door-quote">
-              <div><dt>{hours === options.full_day_hours ? 'Full day' : `${hours} hours`}</dt><dd>{naira(price.hire_price)}</dd></div>
+              <div><dt>{hours === options.full_day_hours ? 'Full day' : hours === 1 ? '1 hour' : `${hours} hours`}</dt><dd>{naira(price.hire_price)}</dd></div>
               {Number(price.pickup_fee) > 0 && <div><dt>Pickup outside Ado-Ekiti</dt><dd>{naira(price.pickup_fee)}</dd></div>}
               <div className="door-total"><dt>Total</dt><dd>{naira(price.total)}</dd></div>
             </dl>

@@ -382,7 +382,7 @@ function DepartureCard({ dep, onOpen, onEdit, onChanged }) {
         : dep.private_route_id
         ? <p className="small muted">Private hire booked by a passenger for their own time.</p>
         : dep.hire_hours
-        ? <p className="small muted">Car by the hour: {dep.hire_hours} hours. {HIRE_STATUS[dep.hire_status] || ''}</p>
+        ? <p className="small muted">Car by the hour: {dep.hire_hours} hour{dep.hire_hours === 1 ? '' : 's'}. {HIRE_STATUS[dep.hire_status] || ''}</p>
         : dep.shared_route_id
         ? (dep.driver_id
           ? <p className="small muted">Shared trip passengers booked for this day.</p>

@@ -110,12 +110,12 @@ function BusTrip({ trip, onChanged }) {
   return (
     <article className="card stack">
       <div><StatusBadge kind="departure" status={trip.status} /></div>
-      <h2 className="travel-route">{trip.hire_hours ? `Car by the hour · ${trip.hire_hours} hours`
+      <h2 className="travel-route">{trip.hire_hours ? `Car by the hour · ${trip.hire_hours} hour${trip.hire_hours === 1 ? '' : 's'}`
         : <>{trip.origin} <ArrowRight size={18} aria-label="to" /> {trip.destination}</>}</h2>
       <p className="muted small">{travelTime(trip.departs_at)}{trip.hire_hours ? ' · Pickup at the passenger’s pin (below)'
         : ` · Pickup: ${trip.pickup_spot}${trip.drop_off ? ` · Drop-off: ${trip.drop_off}` : ''}`}</p>
       {trip.hire_hours
-        ? <p>Car by the hour for <strong>{trip.hire_hours} hours</strong>. Board the passenger with their ticket code, tap Start hire, and End hire when you finish. You’re paid after you end it.</p>
+        ? <p>Car by the hour for <strong>{trip.hire_hours} hour{trip.hire_hours === 1 ? '' : 's'}</strong>. Board the passenger with their ticket code, tap Start hire, and End hire when you finish. You’re paid after you end it.</p>
         : <p><strong>{trip.seats_checked_in}</strong> of <strong>{trip.seats_booked}</strong> booked seats have boarded.</p>}
       <Alert tone="error">{error}</Alert>
       <Alert tone="success">{notice}</Alert>
