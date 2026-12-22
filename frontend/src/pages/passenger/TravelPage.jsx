@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { goToInterswitch } from '../../utils/interswitch.js'
-import { ArrowRight, BadgeCheck, Bus, Car, Clock, Home, MapPin, Share2, ShieldCheck, Star, Ticket, Users } from 'lucide-react'
+import { ArrowRight, BadgeCheck, Bus, Car, Clock, Home, MapPin, Share2, ShieldCheck, Star, Ticket, Users, X } from 'lucide-react'
 import AppShell from '../../layouts/AppShell.jsx'
 import PlaceField from '../../components/travel/PlaceField.jsx'
 import RequestChat from '../../components/travel/RequestChat.jsx'
@@ -996,10 +996,15 @@ function RequestCard({ request, user, company, onChanged }) {
 }
 
 /** Drivers EkiMove lists for private trips: message one for any date, time or destination. */
+const SHOW_DRIVERS = 4
+/** "emmanuel" -> "Emmanuel", as drivers sometimes type their names in lower case. */
+const nameCase = (name) => (name || '').replace(/\b\p{L}/gu, (c) => c.toUpperCase())
+
 function MessageDriver({ user, company, onBooked }) {
   const [drivers, setDrivers] = useState(null)
   const [requests, setRequests] = useState([])
   const [asking, setAsking] = useState(null)
+  const [showAll, setShowAll] = useState(false)
   const [form, setForm] = useState({ destination: '', when: '', seats: 1, message: '' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -1013,6 +1018,18 @@ function MessageDriver({ user, company, onBooked }) {
       live = false
     }
   }, [])
+  // The request form opens as a full-screen panel, so it's never hidden below the driver list.
+  useEffect(() => {
+    if (!asking) return undefined
+    const before = document.body.style.overflow
+    document.body.style.overflow = 'hidden'
+    const onKey = (event) => { if (event.key === 'Escape') setAsking(null) }
+    window.addEventListener('keydown', onKey)
+    return () => {
+      document.body.style.overflow = before
+      window.removeEventListener('keydown', onKey)
+    }
+  }, [asking])
   const waiting = requests.some((r) => ['open', 'offered'].includes(r.status))
   useEffect(() => {
     if (!waiting) return undefined
@@ -1049,10 +1066,10 @@ function MessageDriver({ user, company, onBooked }) {
       ))}
       {drivers?.enabled && (
         <div className="driver-list">
-          {drivers.drivers.map((d) => (
+          {(showAll ? drivers.drivers : drivers.drivers.slice(0, SHOW_DRIVERS)).map((d) => (
             <div key={d.driver_id} className="card driver-pick">
               <div>
-                <strong>{d.first_name}</strong>
+                <strong>{nameCase(d.first_name)}</strong>
                 {d.rating ? <span className="muted small"> · <Star size={13} aria-hidden="true" /> {Number(d.rating).toFixed(1)}</span> : <span className="muted small"> · New driver</span>}
                 <p className="muted small">{d.vehicle_name} · up to {Math.min(4, d.seats)} passengers</p>
               </div>
@@ -1061,11 +1078,22 @@ function MessageDriver({ user, company, onBooked }) {
                 : <span className="muted small">On a trip</span>}
             </div>
           ))}
+          {drivers.drivers.length > SHOW_DRIVERS && (
+            <button type="button" className="btn btn-block" onClick={() => setShowAll((v) => !v)}>
+              {showAll ? 'Show fewer drivers' : `Show all ${drivers.drivers.length} drivers`}
+            </button>
+          )}
         </div>
       )}
       {asking && (
-        <form className="card stack" onSubmit={submit}>
-          <h3 className="section-title">Ask {asking.first_name} for a private trip</h3>
+        <div className="pin-sheet" role="dialog" aria-modal="true" aria-labelledby="ask-driver-title">
+        <header className="pin-sheet-head">
+          <h2 id="ask-driver-title">Message {nameCase(asking.first_name)}</h2>
+          <button type="button" className="icon-btn" aria-label="Close" onClick={() => setAsking(null)}><X size={20} /></button>
+        </header>
+        <form className="stack ask-driver-form" onSubmit={submit}>
+          <p className="muted small">{asking.vehicle_name} · up to {Math.min(4, asking.seats)} passengers.
+            {' '}Tell {nameCase(asking.first_name)} where and when. You’ll chat here in the app, and when you agree, they send you an offer to book and pay.</p>
           <Alert tone="error">{error}</Alert>
           <label className="field"><span className="field-label">Where to?</span>
             <input className="input" required minLength={2} maxLength={120} value={form.destination} list="msg-cities"
@@ -1087,6 +1115,7 @@ function MessageDriver({ user, company, onBooked }) {
             <button type="button" className="btn btn-ghost" onClick={() => setAsking(null)}>Cancel</button>
           </div>
         </form>
+        </div>
       )}
     </section>
   )

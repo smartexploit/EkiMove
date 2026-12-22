@@ -5593,3 +5593,7 @@ a.chip {
 .driver-pick p { margin: 2px 0 0; }
 .link-button { background: none; border: 0; padding: 0; color: #0E4D3B; font: inherit; text-align: left; cursor: pointer; text-decoration: underline; }
 .template-pick { background: #FFF6E3; border-radius: 14px; padding: 12px 14px; }
+
+.ask-driver-form {
+  padding: 4px 16px max(18px, env(safe-area-inset-bottom));
+}
