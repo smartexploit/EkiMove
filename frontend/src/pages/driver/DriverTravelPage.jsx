@@ -219,6 +219,7 @@ function PrivateRequestCard({ request, onChanged }) {
     <article className="card stack stack-sm">
       <div className="row row-between">
         <div>
+          {request.kind === 'ride' && <span className="badge badge-green">Car ride in Ekiti</span>}
           <strong>{request.passenger.first_name}: {request.origin} to {request.destination}</strong>
           <p className="muted small">{request.seats} {request.seats > 1 ? 'people' : 'person'} · wants to leave {travelTime(request.wanted_at)}</p>
         </div>
@@ -236,7 +237,7 @@ function PrivateRequestCard({ request, onChanged }) {
       {offering && (
         <form className="stack stack-sm offer-box" onSubmit={offer}>
           <label className="field"><span className="field-label">Date and time (Nigerian time)</span>
-            <input className="input" type="datetime-local" required min={nigeriaInput(3)} step={900} value={form.when}
+            <input className="input" type="datetime-local" required min={nigeriaInput(request.kind === 'ride' ? 1 : 3)} step={900} value={form.when}
               onChange={(e) => setForm((f) => ({ ...f, when: e.target.value }))} /></label>
           <label className="field"><span className="field-label">Price for the whole car (₦)</span>
             <input className="input" type="number" min="1" step="500" required value={form.price}

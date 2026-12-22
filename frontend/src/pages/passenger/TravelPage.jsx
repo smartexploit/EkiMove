@@ -1004,12 +1004,15 @@ const SHOW_DRIVERS = 4
 /** "emmanuel" -> "Emmanuel", as drivers sometimes type their names in lower case. */
 const nameCase = (name) => (name || '').replace(/\b\p{L}/gu, (c) => c.toUpperCase())
 
-function MessageDriver({ user, company, onBooked }) {
+/** Message one of EkiMove's trusted drivers about a trip that isn't listed: a travel trip (kind "travel")
+ * or a car ride anywhere in Ekiti (kind "ride"). */
+export function MessageDriver({ user, company, onBooked, kind = 'travel' }) {
+  const ride = kind === 'ride'
   const [drivers, setDrivers] = useState(null)
   const [requests, setRequests] = useState([])
   const [asking, setAsking] = useState(null)
   const [showAll, setShowAll] = useState(false)
-  const [form, setForm] = useState({ destination: '', when: '', seats: 1, message: '' })
+  const [form, setForm] = useState({ origin: '', destination: '', when: '', seats: 1, message: '' })
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const refresh = useCallback(() => Promise.all([getMessageDrivers(), getMyPrivateRequests()])
@@ -1047,10 +1050,11 @@ function MessageDriver({ user, company, onBooked }) {
     try {
       await createPrivateRequest({
         driver_id: asking.driver_id, destination: form.destination.trim(), wanted_at: form.when,
-        seats: Number(form.seats), message: form.message.trim(),
+        seats: Number(form.seats), message: form.message.trim(), kind,
+        ...(ride ? { origin: form.origin.trim() || 'Ado-Ekiti' } : {}),
       })
       setAsking(null)
-      setForm({ destination: '', when: '', seats: 1, message: '' })
+      setForm({ origin: '', destination: '', when: '', seats: 1, message: '' })
       refresh()
     } catch (err) {
       setError(err.message || 'Could not send your request.')
@@ -1059,11 +1063,14 @@ function MessageDriver({ user, company, onBooked }) {
     }
   }
   if (!drivers?.enabled && requests.length === 0) return null
-  const shownRequests = requests.filter((r) => r.status !== 'cancelled').slice(0, 6)
+  const shownRequests = requests.filter((r) => r.status !== 'cancelled' && (r.kind || 'travel') === kind).slice(0, 6)
   return (
     <section className="stack" aria-labelledby="msg-title">
-      <h2 id="msg-title" className="section-title title-with-icon"><Users size={20} aria-hidden="true" /> Message a driver</h2>
-      <p className="muted">Need another day, time or place? Message one of EkiMove’s trusted drivers. When you agree, the driver sends an offer and you book and pay in the app.</p>
+      <h2 id="msg-title" className="section-title title-with-icon"><Users size={20} aria-hidden="true" />
+        {ride ? ' Going somewhere not listed? Message a driver' : ' Message a driver'}</h2>
+      <p className="muted">{ride
+        ? 'Anywhere in Ekiti, any day and time. Tell one of EkiMove’s trusted drivers where you’re going. When you agree a price in the chat, the driver sends an offer and you book and pay in the app.'
+        : 'Need another day, time or place? Message one of EkiMove’s trusted drivers. When you agree, the driver sends an offer and you book and pay in the app.'}</p>
       {shownRequests.map((r) => (
         <RequestCard key={r.id} request={r} user={user} company={company}
           onChanged={(booked) => { refresh(); if (booked) onBooked() }} />
@@ -1092,17 +1099,26 @@ function MessageDriver({ user, company, onBooked }) {
       {asking && (
         <div className="pin-sheet" role="dialog" aria-modal="true" aria-labelledby="ask-driver-title">
         <header className="pin-sheet-head">
-          <h2 id="ask-driver-title">Message {nameCase(asking.first_name)}</h2>
+          <h2 id="ask-driver-title">Message {nameCase(asking.first_name)}{ride ? ' for a car ride' : ''}</h2>
           <button type="button" className="icon-btn" aria-label="Close" onClick={() => setAsking(null)}><X size={20} /></button>
         </header>
         <form className="stack ask-driver-form" onSubmit={submit}>
           <p className="muted small">{asking.vehicle_name} · up to {Math.min(4, asking.seats)} passengers.
             {' '}Tell {nameCase(asking.first_name)} where and when. You’ll chat here in the app, and when you agree, they send you an offer to book and pay.</p>
           <Alert tone="error">{error}</Alert>
+          {ride && (
+            <label className="field"><span className="field-label">Where from?</span>
+              <input className="input" required minLength={2} maxLength={80} value={form.origin}
+                onChange={(e) => setForm((f) => ({ ...f, origin: e.target.value }))} placeholder="e.g. Ajilosun, Ado-Ekiti" />
+            </label>
+          )}
           <label className="field"><span className="field-label">Where to?</span>
             <input className="input" required minLength={2} maxLength={120} value={form.destination} list="msg-cities"
-              onChange={(e) => setForm((f) => ({ ...f, destination: e.target.value }))} placeholder="e.g. Osogbo, Ilorin, Abuja" />
-            <datalist id="msg-cities">{['Akure', 'Ibadan', 'Lagos', 'Osogbo', 'Ilorin', 'Abuja', 'Ikere-Ekiti', 'Ijero-Ekiti'].map((c) => <option key={c} value={c} />)}</datalist>
+              onChange={(e) => setForm((f) => ({ ...f, destination: e.target.value }))}
+              placeholder={ride ? 'e.g. Ikere-Ekiti, Ikole, Oye, EKSU' : 'e.g. Osogbo, Ilorin, Abuja'} />
+            <datalist id="msg-cities">{(ride
+              ? ['Ikere-Ekiti', 'Ijero-Ekiti', 'Ikole-Ekiti', 'Oye-Ekiti', 'Ise-Ekiti', 'Efon-Alaaye', 'Aramoko-Ekiti', 'Emure-Ekiti', 'Iyin-Ekiti', 'Igede-Ekiti', 'Ido-Ekiti', 'Omuo-Ekiti']
+              : ['Akure', 'Ibadan', 'Lagos', 'Osogbo', 'Ilorin', 'Abuja', 'Ikere-Ekiti', 'Ijero-Ekiti']).map((c) => <option key={c} value={c} />)}</datalist>
           </label>
           <label className="field"><span className="field-label">When do you want to leave? (Nigerian time)</span>
             <input className="input" type="datetime-local" required min={localMin(1)} step={900} value={form.when}

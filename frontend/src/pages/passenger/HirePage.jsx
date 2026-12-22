@@ -5,9 +5,9 @@ import Alert from '../../components/ui/Alert.jsx'
 import AppShell from '../../layouts/AppShell.jsx'
 import PlaceField from '../../components/travel/PlaceField.jsx'
 import { getStoredUser } from '../../services/authService.js'
-import { bookHire, getHireOptions, getMyHires, getMyTickets, quoteHire } from '../../services/travelService.js'
+import { addHireTime, bookHire, getHireOptions, getMyHires, getMyTickets, quoteHire } from '../../services/travelService.js'
 import { formatNaira } from '../../utils/format.js'
-import { TicketCard } from './TravelPage.jsx'
+import { MessageDriver, TicketCard } from './TravelPage.jsx'
 
 const naira = (value) => formatNaira(value, { decimals: 0 })
 const ADO_EKITI = { latitude: 7.6233, longitude: 5.2214 }
@@ -34,9 +34,42 @@ const STATUS = {
   done: ['Finished', 'success'],
 }
 
+/** More hours on a confirmed hire, before it ends. The extra shows on the ticket as the amount to pay. */
+function AddTime({ ticket, rate, onAdded }) {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const ended = ['completed', 'cancelled'].includes(ticket.departure?.status)
+  if (ticket.hire?.status !== 'accepted' || ended || !['paid', 'reserved', 'awaiting_payment'].includes(ticket.status)) return null
+  async function add(hours) {
+    setBusy(true)
+    setError('')
+    try {
+      await addHireTime(ticket.id, hours)
+      onAdded()
+    } catch (err) {
+      setError(err.message || 'Could not add time.')
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className="card stack stack-sm">
+      <p className="small"><strong>Need more time?</strong> Add hours at {naira(rate)} an hour, then pay the extra here.</p>
+      <Alert tone="error">{error}</Alert>
+      <div className="row">
+        <button type="button" className="btn btn-sm" disabled={busy} onClick={() => add(1)}>Add 1 hour</button>
+        <button type="button" className="btn btn-sm" disabled={busy} onClick={() => add(2)}>Add 2 hours</button>
+      </div>
+    </div>
+  )
+}
+
 function HireStatus({ hire, ticket }) {
   const unpaid = ticket?.status === 'awaiting_payment'
-  const [text, tone] = hire.status === 'accepted' && unpaid
+  const extraDue = hire.status === 'accepted' && ticket?.status === 'reserved' && Number(ticket?.due_now) > 0
+  const [text, tone] = extraDue
+    ? [`Pay the extra ${naira(ticket.due_now)} for the time you added, using the details below.`, 'warning']
+    : hire.status === 'accepted' && unpaid
     ? ['Your driver has accepted. Pay now to keep your booking.', 'warning']
     : ['searching', 'offered'].includes(hire.status) && unpaid
     ? ['Pay now. We’re also asking a driver to accept your hire.', 'info']
@@ -59,9 +92,15 @@ export default function HirePage() {
   const [error, setError] = useState('')
   const [hires, setHires] = useState([])
   const [payment, setPayment] = useState(null)
+  const [rides, setRides] = useState([])
 
   const load = useCallback(() => Promise.all([getMyHires(), getMyTickets()])
-    .then(([mine, tickets]) => { setHires(mine); setPayment(tickets.payment) }).catch(() => {}), [])
+    .then(([mine, tickets]) => {
+      setHires(mine)
+      setPayment(tickets.payment)
+      // Car rides agreed with a driver in the chat (below) are booked as tickets too.
+      setRides(tickets.bookings.filter((t) => t.departure?.local_ride && ['awaiting_payment', 'reserved', 'paid'].includes(t.status)))
+    }).catch(() => {}), [])
   useEffect(() => {
     getHireOptions().then(setOptions).catch(() => setOptions({ enabled: false }))
     load()
@@ -120,8 +159,16 @@ export default function HirePage() {
             <div key={h.id} className="stack stack-sm">
               <HireStatus hire={h.hire} ticket={h} />
               <TicketCard ticket={h} payment={payment} onChanged={load} />
+              <AddTime ticket={h} rate={options?.hourly_rate} onAdded={load} />
             </div>
           ))}
+        </section>
+      )}
+
+      {rides.length > 0 && (
+        <section className="stack" aria-labelledby="my-rides-title">
+          <h2 id="my-rides-title" className="section-title">Your car rides</h2>
+          {rides.map((t) => <TicketCard key={t.id} ticket={t} payment={payment} onChanged={load} />)}
         </section>
       )}
 
@@ -183,6 +230,8 @@ export default function HirePage() {
           </button>
         </form>
       )}
+
+      <MessageDriver kind="ride" user={user} company={null} onBooked={() => { load(); window.scrollTo({ top: 0, behavior: 'smooth' }) }} />
 
       {past.length > 0 && (
         <section className="stack" aria-labelledby="past-hires-title">

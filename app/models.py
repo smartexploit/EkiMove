@@ -1037,6 +1037,8 @@ class PrivateRequest(Base):
     origin: Mapped[str] = mapped_column(String(80))
     destination: Mapped[str] = mapped_column(String(120))
     wanted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    # "travel": a trip out of Ekiti. "ride": a car ride anywhere in Ekiti for a place or time not listed.
+    kind: Mapped[str] = mapped_column(String(8), default="travel", server_default="travel", nullable=False)
     seats: Mapped[int] = mapped_column(Integer, default=1)
     status: Mapped[str] = mapped_column(String(12), default="open", server_default="open", nullable=False)
     offer_price: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
@@ -1114,6 +1116,9 @@ class TravelDeparture(Base):
     # Car by the hour: how long, and where it is in finding a driver
     # (searching, offered, accepted, no_driver, cancelled).
     hire_hours: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
+    # A car ride in Ekiti agreed with a driver in the chat: books up to shortly before, and keeps the
+    # driver busy for a few hours rather than a whole travel day.
+    local_ride: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false", nullable=False)
     hire_status: Mapped[str | None] = mapped_column(String(12), nullable=True, index=True)
     hire_offer_driver_id: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     hire_offer_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

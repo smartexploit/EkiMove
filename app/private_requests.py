@@ -11,6 +11,8 @@ import re
 from datetime import timedelta
 from decimal import Decimal
 
+from typing import Literal
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select
@@ -25,12 +27,21 @@ from app.models import (Driver, PrivateRequest, PrivateRequestMessage, Ride, Tra
                         Vehicle)
 from app.private_hire import HIRE_SEATS, _vehicle_busy, _when
 
+
+def _busy(db: Session, req: PrivateRequest, car_id: int, when, driver_id: int) -> bool:
+    """A car ride needs the driver free for a few hours; a travel trip, for the day around it."""
+    if req.kind == "ride":
+        from app.hourly_hire import LOCAL_RIDE_HOURS, driver_free  # avoid an import cycle
+        return not driver_free(db, driver_id, when, LOCAL_RIDE_HOURS)
+    return _vehicle_busy(db, car_id, when, driver_id)
+
 router = APIRouter(prefix="/api/v1", tags=["private requests"])
 
 OPEN_STATUSES = ("open", "offered")
 MAX_OPEN_REQUESTS = 3              # per passenger, so drivers aren't flooded
 MAX_MESSAGES = 200                 # per request
 MIN_OFFER_NOTICE = timedelta(hours=3)
+LOCAL_OFFER_NOTICE = timedelta(hours=1)   # car rides in Ekiti can be offered for sooner
 PHONE = re.compile(r"(?:\+?234|0)[\s\-.]*[789][\s\-.]*[01](?:[\s\-.]*\d){8}|\b\d(?:[\s\-.]*\d){9,}")
 
 
@@ -89,7 +100,7 @@ def request_view(db: Session, req: PrivateRequest, viewer: User | None) -> dict:
     messages = db.scalars(select(PrivateRequestMessage).where(PrivateRequestMessage.request_id == req.id)
                           .order_by(PrivateRequestMessage.id)).all()
     return {
-        "id": req.id, "status": req.status, "origin": req.origin, "destination": req.destination,
+        "id": req.id, "kind": req.kind, "status": req.status, "origin": req.origin, "destination": req.destination,
         "wanted_at": travel._iso(req.wanted_at), "seats": req.seats,
         "driver": {"driver_id": req.driver_id, "first_name": _first(driver_user),
                    "vehicle_name": vehicle_name(car) if car else None},
@@ -134,6 +145,7 @@ class RequestIn(BaseModel):
     wanted_at: str = Field(max_length=40)
     seats: int = Field(default=1, ge=1, le=HIRE_SEATS)
     message: str = Field(default="", max_length=600)
+    kind: Literal["travel", "ride"] = "travel"
 
 
 def _passenger_request(db: Session, request_id: int, user: User) -> PrivateRequest:
@@ -149,7 +161,7 @@ def create_request(payload: RequestIn, current_user: User = Depends(get_current_
     from datetime import datetime
     if current_user.role not in ("passenger", "driver"):
         raise HTTPException(status_code=403, detail="Use a passenger account to request a trip.")
-    if not travel.travel_options(db)["private"]:
+    if payload.kind == "travel" and not travel.travel_options(db)["private"]:
         raise HTTPException(status_code=409, detail="Private cars aren't available right now.")
     try:
         wanted = _when(datetime.fromisoformat(str(payload.wanted_at)))
@@ -176,16 +188,17 @@ def create_request(payload: RequestIn, current_user: User = Depends(get_current_
     destination = _clean(payload.destination, 120)
     req = PrivateRequest(passenger_user_id=current_user.id, driver_id=driver.id,
                          origin=_clean(payload.origin, 80) or "Ado-Ekiti", destination=destination,
-                         wanted_at=wanted, seats=payload.seats, status="open", updated_at=now)
+                         wanted_at=wanted, seats=payload.seats, status="open", updated_at=now, kind=payload.kind)
     db.add(req)
     db.flush()
     note = _clean(payload.message, 600)
-    _say(db, req, current_user, note or f"Hello, I'd like a private car to {destination} for {payload.seats} "
+    what = "a car" if payload.kind == "ride" else "a private car"
+    _say(db, req, current_user, note or f"Hello, I'd like {what} to {destination} for {payload.seats} "
                                         f"{'person' if payload.seats == 1 else 'people'}.")
     travel._audit(db, current_user.id, "travel.private_request_created", "private_request", req.id,
                   f"To {destination}.")
-    travel._notify(db, found[1].id, "New private trip request",
-                   f"{_first(current_user)} wants a private car to {destination}. Reply in Travel trips.",
+    travel._notify(db, found[1].id, "New car ride request" if payload.kind == "ride" else "New private trip request",
+                   f"{_first(current_user)} wants {what} to {destination}. Reply in Travel trips.",
                    url="/driver/travel")
     db.commit()
     return request_view(db, req, current_user)
@@ -240,6 +253,15 @@ def _offer_departure(db: Session, req: PrivateRequest) -> TravelDeparture:
     if car is None:
         raise HTTPException(status_code=409, detail="This driver has no approved car right now.")
     price = travel._money(req.offer_price)
+    if req.kind == "ride":
+        # A car ride in Ekiti: paid in full, refundable up to 2 hours before.
+        return TravelDeparture(
+            origin=req.origin, pickup_spot=req.offer_pickup or "Agreed with your driver in the chat",
+            destination=req.destination, departs_at=req.offer_departs_at,
+            seats_total=max(1, min(car.capacity, HIRE_SEATS)), price_per_seat=price, private_price=price,
+            sell_seats=False, allow_deposit=False, deposit_percent=100, balance_due_hours=0, refund_cutoff_hours=2,
+            driver_id=driver.id, vehicle_id=car.id, status="open", private_request_id=req.id, local_ride=True,
+            notes="Car ride agreed in the EkiMove app chat.")
     return TravelDeparture(
         origin=req.origin, pickup_spot=req.offer_pickup or "Agreed with your driver in the chat",
         destination=req.destination, departs_at=req.offer_departs_at, seats_total=max(1, min(car.capacity, HIRE_SEATS)),
@@ -256,7 +278,7 @@ def offer_trip(request_id: int, current_user: User = Depends(get_current_user), 
         raise HTTPException(status_code=409, detail="There's no offer to accept yet.")
     dep = _offer_departure(db, req)
     view = travel.departure_view(db, dep)
-    busy = _vehicle_busy(db, dep.vehicle_id, travel._aware(dep.departs_at), dep.driver_id)
+    busy = _busy(db, req, dep.vehicle_id, travel._aware(dep.departs_at), dep.driver_id)
     view.update(id=f"offer-{req.id}", private_available=not busy, shared_available=False, bookable=not busy)
     return {"available": not busy, "departure": view}
 
@@ -281,9 +303,9 @@ def accept_offer(request_id: int, payload: AcceptIn, current_user: User = Depend
         raise HTTPException(status_code=409, detail="There's no offer to accept.")
     dep = _offer_departure(db, req)
     when = travel._aware(dep.departs_at)
-    if when < travel._now() + timedelta(hours=travel.BOOKING_CLOSES_HOURS):
+    if travel._now() >= travel.booking_closes(dep):
         raise HTTPException(status_code=409, detail="This offer's time has passed. Ask the driver for a new one.")
-    if _vehicle_busy(db, dep.vehicle_id, when, dep.driver_id):
+    if _busy(db, req, dep.vehicle_id, when, dep.driver_id):
         raise HTTPException(status_code=409, detail="The driver has been booked for another trip at that time. "
                                                     "Ask them for a new time.")
     dep.created_by_user_id = current_user.id
@@ -378,13 +400,15 @@ def send_offer(request_id: int, payload: OfferIn, current_user: User = Depends(g
         when = _when(datetime.fromisoformat(str(payload.departs_at)))
     except ValueError:
         raise HTTPException(status_code=422, detail="Choose the date and time of the trip.") from None
-    if when < travel._now() + MIN_OFFER_NOTICE:
-        raise HTTPException(status_code=422, detail="Offer a time at least 3 hours from now, so the passenger "
-                                                    "has time to pay.")
+    notice = LOCAL_OFFER_NOTICE if req.kind == "ride" else MIN_OFFER_NOTICE
+    if when < travel._now() + notice:
+        raise HTTPException(status_code=422, detail=f"Offer a time at least {int(notice.total_seconds() // 3600)} "
+                                                    f"hour{'s' if notice > timedelta(hours=1) else ''} from now, so "
+                                                    "the passenger has time to pay.")
     car = driver_car(db, driver)
     if car is None:
         raise HTTPException(status_code=409, detail="You need an approved car to send an offer.")
-    if _vehicle_busy(db, car.id, when, driver.id):
+    if _busy(db, req, car.id, when, driver.id):
         raise HTTPException(status_code=409, detail="You already have a booked trip near that time.")
     req.offer_price, req.offer_departs_at = travel._money(payload.price), when
     req.offer_pickup = _clean(payload.pickup, 160) or None

@@ -505,8 +505,8 @@ export default function BookRidePage() {
         <span className="row" style={{ gap: 12, flexWrap: 'nowrap' }}>
           <span className="instant-icon" aria-hidden="true"><Clock size={20} /></span>
           <span className="stack stack-sm">
-            <strong>Need a car for a few hours?</strong>
-            <span className="muted small">Book a car and driver by the hour, from 2 hours to a full day, anywhere in Ekiti.</span>
+            <strong>Need a car for a few hours, or going somewhere not listed?</strong>
+            <span className="muted small">Book a car and driver by the hour, or message a trusted driver about any place in Ekiti.</span>
           </span>
         </span>
         <ArrowRight size={20} aria-hidden="true" />

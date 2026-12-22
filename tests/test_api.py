@@ -10189,3 +10189,63 @@ def test_an_unanswered_hire_moves_on_and_is_refunded_when_nobody_can_take_it(cli
         booking = db.get(TravelBooking, body["booking"]["id"])
         assert booking.status == "cancelled" and booking.refund_status == "due"
         assert booking.refund_amount == booking.amount_total
+
+
+def test_passengers_message_a_driver_for_a_car_ride_in_ekiti(client, sent_emails):
+    admin = login(client, *ADMIN_LOGIN)
+    driver = login(client, *DRIVER_LOGIN)
+    _travel_vehicle(client, "car", "EKT-LOC-01", 4)
+    client.put(f"/api/v1/admin/travel/private-drivers/{_driver_id(client)}", headers=admin, json={"listed": True})
+    student = login(client, *PASSENGER_LOGIN)
+    created = client.post("/api/v1/travel/private-requests", headers=student, json={
+        "driver_id": _driver_id(client), "kind": "ride", "origin": "Ajilosun, Ado-Ekiti",
+        "destination": "Ikere-Ekiti", "wanted_at": _hire_time(3), "seats": 1})
+    assert created.status_code == 201, created.text
+    req = created.json()
+    assert req["kind"] == "ride" and "a car to Ikere-Ekiti" in req["messages"][0]["body"]
+    # A car ride can be offered for 1 hour ahead (a travel trip needs 3).
+    offer = client.post(f"/api/v1/driver/private-requests/{req['id']}/offer", headers=driver,
+                        json={"departs_at": _hire_time(1.5), "price": "8000", "pickup": "Ajilosun junction"})
+    assert offer.status_code == 200, offer.text
+    view = client.get(f"/api/v1/travel/private-requests/{req['id']}/offer", headers=student).json()
+    assert view["available"] is True and view["departure"]["deposit_available"] is False
+    booked = client.post(f"/api/v1/travel/private-requests/{req['id']}/book", headers=student, json={
+        "seats": 1, "traveller_names": ["Ada Obi"], "payment_option": "full", "email": "ada@example.com"})
+    assert booked.status_code == 201, booked.text
+    dep = booked.json()["booking"]["departure"]
+    assert dep["local_ride"] is True
+    from datetime import datetime as _dt
+    cutoff, leaves = _dt.fromisoformat(dep["refund_cutoff_at"]), _dt.fromisoformat(dep["departs_at"])
+    assert (leaves - cutoff).total_seconds() == 2 * 3600  # refundable up to 2 hours before
+    # It keeps the driver busy for a few hours, not the whole day: a hire later that day is still possible.
+    client.put(f"/api/v1/admin/hire/drivers/{_driver_id(client)}", headers=admin, json={"listed": True})
+    later = client.post("/api/v1/hire/bookings", headers=login(client, "08000000002", "Second-Test-Password-2!"), json={
+        "hours": 2, "starts_at": _hire_time(7), "pickup_latitude": 7.62, "pickup_longitude": 5.22})
+    assert later.status_code == 201, later.text
+
+
+def test_a_passenger_adds_time_to_a_confirmed_hire_and_pays_the_extra(client):
+    admin = login(client, *ADMIN_LOGIN)
+    _travel_vehicle(client, "car", "EKT-HIR-04", 4)
+    _list_for_hire(client, admin, _driver_id(client))
+    passenger = login(client, *PASSENGER_LOGIN)
+    body = client.post("/api/v1/hire/bookings", headers=passenger, json={
+        "hours": 3, "starts_at": _hire_start(), "pickup_latitude": 7.62, "pickup_longitude": 5.22}).json()
+    booking_id, dep_id = body["booking"]["id"], body["hire"]["departure_id"]
+    url = f"/api/v1/hire/bookings/{booking_id}/add-time"
+    assert client.post(url, headers=passenger, json={"hours": 1}).status_code == 409  # no driver yet
+    driver = login(client, *DRIVER_LOGIN)
+    assert client.post(f"/api/v1/driver/hire-offers/{dep_id}/accept", headers=driver).status_code == 200
+    with session_for(client) as db:
+        booking = db.get(TravelBooking, booking_id)
+        booking.status, booking.amount_paid = "paid", booking.amount_total
+        db.commit()
+    added = client.post(url, headers=passenger, json={"hours": 2})
+    assert added.status_code == 200, added.text
+    view = added.json()
+    assert view["hire"]["hours"] == 5 and view["amount_total"] == "75000.00"
+    assert view["status"] == "reserved" and view["due_now"] == "30000.00"
+    assert client.post(url, headers=passenger, json={"hours": 4}).status_code == 200
+    assert client.post(url, headers=passenger, json={"hours": 4}).status_code == 422  # over 12 hours
+    other = login(client, "08000000002", "Second-Test-Password-2!")
+    assert client.post(url, headers=other, json={"hours": 1}).status_code == 404

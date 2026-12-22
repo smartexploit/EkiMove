@@ -92,8 +92,12 @@ def quote(hours: int, lat: float, lng: float, settings: dict) -> dict:
             "total": str(hire + pickup), "km_included": settings["km_per_hour"] * hours}
 
 
+LOCAL_RIDE_HOURS = 3               # how long a car ride agreed in the chat keeps a driver busy
+
+
 def _ends(dep: TravelDeparture) -> datetime:
-    return travel._aware(dep.departs_at) + timedelta(hours=dep.hire_hours or TRAVEL_TRIP_HOURS)
+    hours = dep.hire_hours or (LOCAL_RIDE_HOURS if dep.local_ride else TRAVEL_TRIP_HOURS)
+    return travel._aware(dep.departs_at) + timedelta(hours=hours)
 
 
 def driver_free(db: Session, driver_id: int, start: datetime, hours: int, skip_id: int | None = None) -> bool:
@@ -295,6 +299,55 @@ def my_hires(current_user: User = Depends(get_current_user), db: Session = Depen
         view["hire"] = hire_view(db, dep)
         out.append(view)
     return out
+
+
+MAX_HOURS = 12
+
+
+class AddTimeIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    hours: int = Field(ge=1, le=4)
+
+
+@router.post("/hire/bookings/{booking_id}/add-time")
+def add_time(booking_id: int, payload: AddTimeIn, current_user: User = Depends(get_current_user),
+             db: Session = Depends(get_db)) -> dict:
+    """More hours on a confirmed hire, at the hourly rate. The extra is paid like the rest of the booking
+    (it shows as the amount to pay on the ticket), and the driver is told."""
+    booking = db.get(TravelBooking, booking_id, with_for_update=True)
+    dep = db.get(TravelDeparture, booking.departure_id) if booking else None
+    if booking is None or booking.user_id != current_user.id or dep is None or dep.hire_hours is None:
+        raise HTTPException(status_code=404, detail="Hire not found.")
+    if dep.hire_status != "accepted" or dep.status not in ("open", "closed", "departed") \
+            or booking.status not in travel.ACTIVE:
+        raise HTTPException(status_code=409, detail="You can add time once a driver has accepted, until the hire ends.")
+    if travel._now() >= _ends(dep):
+        raise HTTPException(status_code=409, detail="This hire has already ended. Book a new one.")
+    hours = dep.hire_hours + payload.hours
+    if hours > MAX_HOURS:
+        raise HTTPException(status_code=422, detail=f"A hire can be up to {MAX_HOURS} hours. Book a new one for more.")
+    if not driver_free(db, dep.driver_id, travel._aware(dep.departs_at), hours, skip_id=dep.id):
+        raise HTTPException(status_code=409, detail="Your driver has another trip after this one. Call EkiMove "
+                                                    "and we'll help.")
+    extra = travel._money(Decimal(hire_settings(db)["hourly_rate"]) * payload.hours)
+    dep.hire_hours = hours
+    dep.destination = f"Car by the hour ({hours} hours)"
+    dep.private_price = travel._money(dep.private_price) + extra
+    dep.price_per_seat = dep.private_price
+    booking.amount_total = travel._money(booking.amount_total) + extra
+    if booking.status == "paid":
+        booking.status = "reserved"   # part paid: the extra is now due
+    driver = db.get(Driver, dep.driver_id)
+    if driver is not None:
+        travel._notify(db, driver.user_id, "Hire extended",
+                       f"The passenger added {payload.hours} hour{'s' if payload.hours > 1 else ''}. "
+                       f"The hire now runs {hours} hours.", url="/driver/travel")
+    travel._audit(db, current_user.id, "hire.extended", "travel_booking", booking.id,
+                  f"+{payload.hours} h, +{extra}.")
+    db.commit()
+    view = travel.booking_view(db, booking)
+    view["hire"] = hire_view(db, dep)
+    return view
 
 
 # Drivers ----------------------------------------------------------------------------------------------------

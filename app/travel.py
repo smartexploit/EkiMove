@@ -48,6 +48,7 @@ router = APIRouter(prefix="/api/v1", tags=["student travel"])
 LAGOS = ZoneInfo("Africa/Lagos")
 HOLD_MINUTES = 60                 # unpaid bookings keep their seats this long
 BOOKING_CLOSES_HOURS = 2          # no new bookings this close to departure
+LOCAL_RIDE_CLOSES = timedelta(minutes=30)  # a car ride agreed in the chat can be booked until shortly before
 MAX_SEATS_PER_BOOKING = 4
 ACTIVE = ("awaiting_payment", "reserved", "paid")
 CONFIRMED = ("reserved", "paid")
@@ -105,6 +106,8 @@ def refund_cutoff(dep: TravelDeparture) -> datetime:
 
 
 def booking_closes(dep: TravelDeparture) -> datetime:
+    if dep.local_ride:
+        return _aware(dep.departs_at) - LOCAL_RIDE_CLOSES
     return _aware(dep.departs_at) - timedelta(hours=BOOKING_CLOSES_HOURS)
 
 
@@ -429,6 +432,7 @@ def departure_view(db: Session, dep: TravelDeparture, now: datetime | None = Non
         "private_request_id": dep.private_request_id,
         "shared_route_id": dep.shared_route_id,
         "hire_hours": dep.hire_hours,
+        "local_ride": bool(dep.local_ride),
         "hire_status": dep.hire_status,
         "shared_available": shared_available,
         "private_price": str(_money(dep.private_price)) if private_ok else None,
