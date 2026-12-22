@@ -192,6 +192,9 @@ class Settings(BaseSettings):
     termii_base_url: str = "https://api.ng.termii.com"
     # Most code texts sent in any 24 hours (caps cost if sign-up is abused).
     sms_daily_limit: int = 300
+    # Sign-up and password-reset codes go by email only until this is set (CODES_BY_SMS=true),
+    # e.g. once the SMS provider's OTP or corporate route is approved. Other texts are unaffected.
+    codes_by_sms: bool = False
     # New passengers give both a phone number and an email. The sign-up code goes to the email;
     # the phone number is saved straight away (payments and drivers use it) and confirmed later.
     signup_needs_phone_and_email: bool = True

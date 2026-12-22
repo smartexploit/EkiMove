@@ -72,8 +72,13 @@ def _hash(code: str, destination: str, purpose: str) -> str:
     return hmac.new(key, f"{purpose}:{destination}:{code}".encode("utf-8"), hashlib.sha256).hexdigest()
 
 
+def sms_codes_on() -> bool:
+    """Codes by text message: only when switched on (CODES_BY_SMS) and an SMS provider is set."""
+    return bool(settings.codes_by_sms and messaging.sms_configured())
+
+
 def channel_configured(channel: str) -> bool:
-    return messaging.sms_configured() if channel == "sms" else messaging.email_configured()
+    return sms_codes_on() if channel == "sms" else messaging.email_configured()
 
 
 def require_contact_verification(db: Session) -> bool:
@@ -90,13 +95,15 @@ def contact_status(db: Session, user: User) -> dict:
         # Email first: it arrives reliably, while texts depend on the networks.
         if user.email and messaging.email_configured():
             needs = "email"
-        elif user.phone and messaging.sms_configured():
+        elif user.phone and sms_codes_on():
             needs = "sms"
+        elif messaging.email_configured():
+            needs = "email"  # no email on the account yet: they add one and confirm it
     return {
         "phone_verified": phone_ok,
         "email_verified": email_ok,
         "needs_verification": needs,
-        "sms_available": messaging.sms_configured(),
+        "sms_available": sms_codes_on(),
         "email_available": messaging.email_configured(),
     }
 
@@ -222,7 +229,7 @@ def _mark_verified(user: User, record: VerificationCode) -> None:
 def auth_options() -> dict:
     """Which code channels are switched on (the sign-up and sign-in pages
     use this to explain what will happen)."""
-    sms, email = messaging.sms_configured(), messaging.email_configured()
+    sms, email = sms_codes_on(), messaging.email_configured()
     return {"sms": sms, "email": email, "password_reset": sms or email}
 
 
@@ -249,7 +256,7 @@ def _limit_code_checks(request: Request) -> None:
 
 @router.post("/auth/password-reset/request", tags=["authentication"])
 def request_password_reset(payload: ResetRequest, request: Request, db: Session = Depends(get_db)) -> dict:
-    if not (messaging.sms_configured() or messaging.email_configured()):
+    if not (sms_codes_on() or messaging.email_configured()):
         raise HTTPException(status_code=503, detail="Password reset by code isn't switched on yet. "
                                                     "Please message EkiMove support to reset your password.")
     _limit_codes(request)

@@ -42,7 +42,9 @@ export default function ForgotPasswordPage() {
     setBusy(true)
     try {
       const result = await requestPasswordReset(identifier)
-      setNotice(result.message)
+      setNotice(options && !options.sms
+        ? `${result.message} It goes to your email: check your inbox and spam folder.`
+        : result.message)
       setStep('code')
     } catch (err) {
       setError(err.message || 'Could not send a code. Please try again.')
@@ -97,7 +99,9 @@ export default function ForgotPasswordPage() {
   return (
     <AuthLayout
       title="Locked out? Let’s fix that."
-      intro="We’ll send a code to the phone number or email on your account."
+      intro={options && !options.sms
+        ? 'Type your phone number or email, and we’ll email a code to the email on your account.'
+        : 'We’ll send a code to the phone number or email on your account.'}
       heading="Reset your password"
       subheading={step === 'ask'
         ? 'Enter the phone number or email you sign in with.'
@@ -160,7 +164,7 @@ export default function ForgotPasswordPage() {
           <button className="btn btn-block" type="button" disabled={busy} onClick={ask}>
             Send a new code
           </button>
-          {contact.method === 'phone' && options?.email && (
+          {contact.method === 'phone' && options?.email && options?.sms && (
             <button className="btn btn-block" type="button" disabled={busy} onClick={askByEmail}>
               No text? Send it to my email instead
             </button>

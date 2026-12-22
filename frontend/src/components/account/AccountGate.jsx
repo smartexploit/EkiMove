@@ -85,12 +85,13 @@ function AddEmailStep({ onDone, onBack }) {
   return (
     <div className="stack stack-sm">
       <span className="instant-icon" aria-hidden="true"><ShieldCheck size={20} /></span>
-      <h2 id="gate-title" className="section-title">Confirm with an email instead</h2>
+      <h2 id="gate-title" className="section-title">{onBack ? 'Confirm with an email instead' : 'Add your email'}</h2>
       {!sentTo ? (
         <form className="stack stack-sm" onSubmit={send}>
           <p className="muted small">
-            Add an email address to your account and we’ll send the code there. You can confirm your phone
-            number later from your profile.
+            {onBack
+              ? 'Add an email address to your account and we’ll send the code there. You can confirm your phone number later from your profile.'
+              : 'Add an email address and we’ll send a 6-digit code there. Your tickets and receipts go to this email too.'}
           </p>
           <div className="field">
             <label className="field-label" htmlFor="gate-email">Email address</label>
@@ -116,9 +117,11 @@ function AddEmailStep({ onDone, onBack }) {
           }} onResend={async () => setSentTo((await startContactChange('email', email, password)).sent_to)} />
         </>
       )}
-      <button type="button" className="btn btn-sm" disabled={busy} onClick={onBack}>
-        Back to text message
-      </button>
+      {onBack && (
+        <button type="button" className="btn btn-sm" disabled={busy} onClick={onBack}>
+          Back to text message
+        </button>
+      )}
     </div>
   )
 }
@@ -137,6 +140,8 @@ function ConfirmContactStep({ profile, onDone }) {
   const canAddEmail = isSms && !profile.email && profile.contact.email_available
 
   if (addingEmail) return <AddEmailStep onDone={onDone} onBack={() => setAddingEmail(false)} />
+  // Codes go by email: an account without an email adds one first.
+  if (!isSms && !profile.email) return <AddEmailStep onDone={onDone} />
 
   async function send() {
     setBusy(true)

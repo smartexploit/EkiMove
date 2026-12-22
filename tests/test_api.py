@@ -4290,6 +4290,7 @@ def quiet_messaging_and_push(monkeypatch):
 def outbox(monkeypatch):
     """Switch on SMS and email codes and capture the messages."""
     sent = []
+    monkeypatch.setattr(settings, "codes_by_sms", True)
     monkeypatch.setattr(settings, "sms_provider", "bulksmsnigeria")
     monkeypatch.setattr(settings, "bulksms_api_token", "test-token")
     monkeypatch.setattr(settings, "email_provider", "brevo")
@@ -4361,6 +4362,29 @@ def test_codes_are_off_until_a_provider_is_set(client):
     assert client.post("/api/v1/me/verify/send", json={"channel": "sms"}, headers=headers).status_code == 503
     # Booking isn't blocked by contact checks while codes are off.
     assert client.post("/api/v1/ride-requests", json=ride_payload(), headers=headers).status_code == 201
+
+
+def test_codes_go_by_email_only_until_text_codes_are_switched_on(client, outbox, monkeypatch):
+    monkeypatch.setattr(settings, "codes_by_sms", False)
+    assert client.get("/api/v1/auth/options").json() == {"sms": False, "email": True, "password_reset": True}
+    # A new passenger still gives a phone number; the code goes to their email.
+    response = register(client, phone="0803 123 4567", email="ada@example.com")
+    assert response.status_code == 201, response.text
+    headers = {"Authorization": f"Bearer {response.json()['access_token']}"}
+    me = client.get("/api/v1/me", headers=headers).json()
+    assert me["phone"] == "08031234567" and me["contact"]["needs_verification"] == "email"
+    assert me["contact"]["sms_available"] is False
+    assert client.post("/api/v1/me/verify/send", json={"channel": "sms"}, headers=headers).status_code in (409, 503)
+    assert not [m for m in outbox if m[0] == "sms"]
+    # A password reset asked for with the phone number goes to the email.
+    client.post("/api/v1/auth/password-reset/request", json={"identifier": "08031234567"})
+    assert outbox[-1][0] == "email" and outbox[-1][1] == "ada@example.com"
+    # An older account with only a phone number is asked to add an email.
+    with session_for(client) as db:
+        user = db.scalar(select(User).where(User.phone == "08031234567"))
+        user.email = None
+        db.commit()
+    assert client.get("/api/v1/me", headers=headers).json()["contact"]["needs_verification"] == "email"
 
 
 def test_new_phone_account_confirms_with_a_texted_code_before_booking(client, outbox):
