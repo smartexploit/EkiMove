@@ -23,7 +23,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app import google_maps
-from app.anchor_fares import anchor_price, basis_text, finish, formula_raw, load_anchors
+from app.anchor_fares import AnchorIndex, anchor_price, basis_text, finish, formula_raw, load_anchors
 from app.auth import require_super_admin
 from app.config import settings
 from app.database import get_db
@@ -306,6 +306,8 @@ def preview(db: Session, area_id: int) -> dict:
                                                        PlaceFare.destination_place_id.in_(ids))):
             fares[(fare.origin_place_id, fare.destination_place_id, fare.vehicle_type)] = fare
     anchors = load_anchors(db, rules["road_factor"])
+    points = {p.id: (p.latitude, p.longitude) for p in pinned}
+    index = {v["vehicle_type"]: AnchorIndex(anchors.get(v["vehicle_type"], []), points, rules) for v in vehicles}
     routes = []
     summary = {"new": 0, "change": 0, "same": 0, "manual": 0}
     for a in pinned:
@@ -317,7 +319,8 @@ def preview(db: Session, area_id: int) -> dict:
             for v in vehicles:
                 fare = fares.get((a.id, b.id, v["vehicle_type"]))
                 is_manual = fare is not None and fare.pricing_source == "manual"
-                calculated, basis = route_price(v, rules, anchors, a, b, meters, skip_self=is_manual)
+                calculated, basis = index[v["vehicle_type"]].price(
+                    v, rules, a.id, b.id, meters, skip=(a.id, b.id) if is_manual else None)
                 if fare is None:
                     action = "new"
                 elif fare.pricing_source == "manual":

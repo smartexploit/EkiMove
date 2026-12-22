@@ -115,6 +115,9 @@ app = FastAPI(
     redoc_url="/redoc" if _docs_on else None,
     openapi_url="/openapi.json" if _docs_on else None,
 )
+# Big admin pages (e.g. every route's price) are mostly repeated text: send them compressed.
+from fastapi.middleware.gzip import GZipMiddleware  # noqa: E402
+app.add_middleware(GZipMiddleware, minimum_size=2000)
 
 logger = logging.getLogger(__name__)
 

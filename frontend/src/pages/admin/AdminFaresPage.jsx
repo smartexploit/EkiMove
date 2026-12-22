@@ -12,6 +12,20 @@ const ACTION = {
   new: ['New', 'is-new'], change: ['Changes', 'is-change'], same: ['No change', 'is-same'], manual: ['Set by hand', 'is-manual'],
 }
 const PAGE = 60
+// Pricing every route can take a while with many places; don't wait forever.
+const LOAD_LIMIT_MS = 120000
+
+function loadCalculator(areaId) {
+  const controller = new AbortController()
+  const timer = window.setTimeout(() => controller.abort(), LOAD_LIMIT_MS)
+  return apiRequest(`${BASE}?service_area_id=${areaId}`, { signal: controller.signal })
+    .catch((err) => {
+      throw controller.signal.aborted
+        ? new Error('Working out every route’s price took too long. Refresh to try again; if it keeps happening, tell your developer how many places this area has.')
+        : err
+    })
+    .finally(() => window.clearTimeout(timer))
+}
 const routeKey = (route, vehicle) => `${route.origin.id}|${route.destination.id}|${vehicle}`
 
 function NumberField({ label, value, onChange, prefix = '₦' }) {
@@ -425,7 +439,7 @@ export default function AdminFaresPage() {
   const load = useCallback(async (id) => {
     if (!id) return
     try {
-      setData(await apiRequest(`${BASE}?service_area_id=${id}`))
+      setData(await loadCalculator(id))
     } catch (err) {
       setError(err.message || 'Could not load the fare calculator.')
     }
@@ -434,7 +448,7 @@ export default function AdminFaresPage() {
   useEffect(() => {
     let active = true
     if (areaId) {
-      apiRequest(`${BASE}?service_area_id=${areaId}`)
+      loadCalculator(areaId)
         .then((result) => active && setData(result))
         .catch((err) => active && setError(err.message || 'Could not load the fare calculator.'))
     }
@@ -590,7 +604,12 @@ export default function AdminFaresPage() {
           </Select>
         </label>
       )}
-      {!data && !error && <p className="muted">Loading…</p>}
+      {!data && !error && (
+        <p className="muted row" role="status" style={{ gap: 8 }}>
+          <span className="spinner" aria-hidden="true" />
+          Working out the price of every route between your places. With many places this can take up to a minute.
+        </p>
+      )}
 
       {data && (
         <>

@@ -96,18 +96,62 @@ def anchor_price(vehicle: dict, rules: dict, anchors: list[Anchor], origin: tupl
     """(price, basis) for one vehicle. basis["kind"] is "anchor", "nearby"
     or "formula". ``skip`` leaves out the anchor for that place pair (used to
     show what a hand-set route would cost without its own price)."""
-    near = float(rules.get("anchor_near_km", 1.0)) * 1000
-    reach = max(float(rules.get("anchor_reach_km", 3.0)) * 1000, near + 1)
-    plain = finish(vehicle, formula_raw(vehicle, trip_meters))
     if not rules.get("use_anchors", True) or not anchors:
-        return plain, {"kind": "formula"}
+        return finish(vehicle, formula_raw(vehicle, trip_meters)), {"kind": "formula"}
+    candidates = ((anchor, meters_between(origin, anchor.origin), meters_between(destination, anchor.destination))
+                  for anchor in anchors)
+    return price_from_candidates(vehicle, rules, candidates, trip_meters, skip)
+
+
+def reach_meters(rules: dict) -> float:
+    near = float(rules.get("anchor_near_km", 1.0)) * 1000
+    return max(float(rules.get("anchor_reach_km", 3.0)) * 1000, near + 1)
+
+
+class AnchorIndex:
+    """For pricing many place-to-place routes at once: for each place, the
+    hand-set routes that start (or end) within reach of it, measured once.
+    A route's candidates are then the anchors near both of its ends, so each
+    route checks a handful of anchors instead of all of them."""
+
+    def __init__(self, anchors: list[Anchor], points: dict[int, tuple[float, float]], rules: dict):
+        reach = reach_meters(rules)
+        self.anchors = anchors
+        self.starts: dict[int, dict[int, float]] = {}
+        self.ends: dict[int, dict[int, float]] = {}
+        for pid, point in points.items():
+            starts, ends = {}, {}
+            for i, anchor in enumerate(anchors):
+                d = meters_between(point, anchor.origin)
+                if d < reach:
+                    starts[i] = d
+                d = meters_between(point, anchor.destination)
+                if d < reach:
+                    ends[i] = d
+            self.starts[pid], self.ends[pid] = starts, ends
+        self.ratios: dict = {}
+
+    def price(self, vehicle: dict, rules: dict, origin_id: int, destination_id: int, trip_meters: int,
+              skip: tuple[int, int] | None = None) -> tuple[Decimal, dict]:
+        if not rules.get("use_anchors", True) or not self.anchors:
+            return finish(vehicle, formula_raw(vehicle, trip_meters)), {"kind": "formula"}
+        starts, ends = self.starts.get(origin_id, {}), self.ends.get(destination_id, {})
+        # In the anchors' own order, so the result is exactly what checking every anchor gives.
+        candidates = [(self.anchors[i], starts[i], ends[i]) for i in sorted(starts.keys() & ends.keys())]
+        return price_from_candidates(vehicle, rules, candidates, trip_meters, skip, self.ratios)
+
+
+def price_from_candidates(vehicle: dict, rules: dict, candidates, trip_meters: int,
+                          skip: tuple[int, int] | None = None, ratios: dict | None = None) -> tuple[Decimal, dict]:
+    """The pricing rule, given (anchor, metres from its start, metres from its end) for each anchor."""
+    near = float(rules.get("anchor_near_km", 1.0)) * 1000
+    reach = reach_meters(rules)
+    plain = finish(vehicle, formula_raw(vehicle, trip_meters))
     best, best_gap = None, None
     nearby: list[tuple[float, Anchor]] = []
-    for anchor in anchors:
+    for anchor, d_from, d_to in candidates:
         if skip and (anchor.origin_id, anchor.destination_id) in (skip, (skip[1], skip[0])):
             continue
-        d_from = meters_between(origin, anchor.origin)
-        d_to = meters_between(destination, anchor.destination)
         far = max(d_from, d_to)
         if far <= near and (best_gap is None or d_from + d_to < best_gap):
             best, best_gap = anchor, d_from + d_to
@@ -121,7 +165,16 @@ def anchor_price(vehicle: dict, rules: dict, anchors: list[Anchor], origin: tupl
                                       "extra_km": round(extra / 1000, 2)}
     if nearby:
         total = sum(c for c, _ in nearby)
-        ratio = sum(c * float(a.amount / formula_raw(vehicle, a.meters)) for c, a in nearby) / total
+        def ratio_of(a: Anchor) -> float:
+            # How much more (or less) than the formula riders pay on this anchor.
+            if ratios is None:
+                return float(a.amount / formula_raw(vehicle, a.meters))
+            key = (id(a), vehicle["vehicle_type"])
+            if key not in ratios:
+                ratios[key] = float(a.amount / formula_raw(vehicle, a.meters))
+            return ratios[key]
+
+        ratio = sum(c * ratio_of(a) for c, a in nearby) / total
         strength = max(c for c, _ in nearby)
         factor = min(MAX_FACTOR, max(MIN_FACTOR, 1 + strength * (ratio - 1)))
         if abs(factor - 1) >= 0.005:
