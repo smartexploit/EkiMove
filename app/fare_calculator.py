@@ -39,7 +39,7 @@ MATRIX_CELLS = 1000
 DEFAULT_ROAD_FACTOR = 1.35
 DEFAULT_FORMULA = {
     "road_factor": DEFAULT_ROAD_FACTOR,
-    "allow_custom_points": False,
+    "allow_custom_points": True,
     "vehicles": [
         {"vehicle_type": "motorcycle", "label": "Okada", "enabled": True, "base": 300, "per_km": 100,
          "minimum": 400, "round_to": 50, "extra_passenger": 0},
@@ -91,7 +91,7 @@ class Formula(BaseModel):
     road_factor: float = Field(default=DEFAULT_ROAD_FACTOR, ge=1.0, le=2.5)
     # Riders may drop a pin for a place that isn't on the list; it is priced
     # with this formula from the road distance.
-    allow_custom_points: bool = False
+    allow_custom_points: bool = True
     # Anchor fares: hand-set prices on known routes price the trips around
     # them (app/anchor_fares.py). A trip whose ends are within anchor_near_km
     # of an anchor's ends is priced from it; the effect fades out by

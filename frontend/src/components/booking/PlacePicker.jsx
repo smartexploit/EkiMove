@@ -48,11 +48,16 @@ export default function PlacePicker({
   const term = query.trim()
   const google = useMemo(() => (onDropPin && googleOn && found.q === term ? found.items : []),
     [onDropPin, googleOn, found, term])
+  // Without Google, streets come from free map data (fewer, but no cost).
+  const [streets, setStreets] = useState({ q: '', items: [] })
+  const free = useMemo(() => (onDropPin && !googleOn && streets.q === term ? streets.items : []),
+    [onDropPin, googleOn, streets, term])
   const options = useMemo(() => [
     ...results.map((r) => ({ type: 'place', ...r })),
     ...google.map((g) => ({ type: 'google', g })),
+    ...free.map((f) => ({ type: 'street', f })),
     ...(onDropPin ? [{ type: 'drop' }] : []),
-  ], [results, google, onDropPin])
+  ], [results, google, free, onDropPin])
 
   useEffect(() => {
     let active = true
@@ -73,6 +78,16 @@ export default function PlacePicker({
     }, 400)
     return () => window.clearTimeout(timer)
   }, [term, open, googleOn, onDropPin])
+  // Only when the list has few matches, so listed places (with fixed fares) come first.
+  useEffect(() => {
+    if (!open || googleOn || !onDropPin || term.length < 3 || results.length >= 3) return undefined
+    const timer = window.setTimeout(() => {
+      apiRequest(`/api/v1/points/search?q=${encodeURIComponent(term)}`)
+        .then((data) => setStreets({ q: term, items: data?.results || [] }))
+        .catch(() => setStreets({ q: term, items: [] }))
+    }, 600)
+    return () => window.clearTimeout(timer)
+  }, [term, open, googleOn, onDropPin, results.length])
   const pin = pinOf(value)
   const selected = pin ? { id: value, name: `📍 ${pin.label}` }
     : (places || []).find((place) => String(place.id) === String(value))
@@ -128,6 +143,12 @@ export default function PlacePicker({
     if (!option) return
     if (option.type === 'place') choose(option.place)
     else if (option.type === 'google') chooseGoogle(option.g)
+    else if (option.type === 'street') {
+      setOpen(false)
+      setQuery('')
+      inputRef.current?.blur()
+      onDropPin({ latitude: option.f.latitude, longitude: option.f.longitude, label: option.f.name })
+    }
     else dropPin()
   }
 
@@ -209,10 +230,10 @@ export default function PlacePicker({
       {open && (
         <ul ref={listRef} id={listId} className="place-list" role="listbox" aria-label={`${label} places`}
           onMouseDown={(event) => event.preventDefault()}>
-          {results.length === 0 && google.length === 0 && (
+          {results.length === 0 && google.length === 0 && free.length === 0 && (
             <li className="place-empty" role="presentation">
               No place matches “{query}”.{' '}
-              {onDropPin ? 'Try a nearby landmark, or drop a pin on the map below.' : 'Try a nearby landmark, junction or the area’s name.'}
+              {onDropPin ? 'Try a nearby landmark or street, or drop a pin on the map below.' : 'Try a nearby landmark, junction or the area’s name.'}
             </li>
           )}
           {options.map((option, i) => {
@@ -250,6 +271,19 @@ export default function PlacePicker({
                 </li>
               )
             }
+            if (option.type === 'street') {
+              const { f } = option
+              return (
+                <li key={`s-${f.latitude},${f.longitude}`} {...common} aria-selected={false}
+                  className={`place-option place-google ${i === active ? 'is-active' : ''}`}>
+                  <MapPin size={16} aria-hidden="true" />
+                  <span>
+                    <span className="place-name">{f.name}</span>
+                    <span className="place-meta">{[f.detail, 'Priced by distance'].filter(Boolean).join(' · ')}</span>
+                  </span>
+                </li>
+              )
+            }
             return (
               <li key="drop" {...common} aria-selected={false}
                 className={`place-option place-drop ${i === active ? 'is-active' : ''}`}>
@@ -263,6 +297,7 @@ export default function PlacePicker({
           })}
           {googleError && <li className="place-empty place-error" role="alert">{googleError}</li>}
           {google.length > 0 && <li className="place-attribution" role="presentation">Address results: Google Maps</li>}
+          {free.length > 0 && <li className="place-attribution" role="presentation">Street results: © OpenStreetMap contributors</li>}
         </ul>
       )}
       {hint && <span className="field-hint">{hint}</span>}

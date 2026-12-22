@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { ArrowRight, CheckCircle2, Clock, MapPin, Wallet } from 'lucide-react'
+import { ArrowRight, CheckCircle2, Clock, Crosshair, MapPin, Wallet } from 'lucide-react'
 import AppShell from '../../layouts/AppShell.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import StatusBadge from '../../components/ui/StatusBadge.jsx'
@@ -12,7 +12,7 @@ import { formatNaira, isMotorcycle } from '../../utils/format.js'
 import { TRIP_BOOKED_EVENT } from '../../utils/tripStage.js'
 import PlacePicker from '../../components/booking/PlacePicker.jsx'
 import DropPinSheet from '../../components/booking/DropPinSheet.jsx'
-import { bookingStops, pinOf, pinValue } from '../../utils/stops.js'
+import { bookingStops, isPin, pinOf, pinValue } from '../../utils/stops.js'
 import Select from '../../components/ui/Select.jsx'
 import useBookingRules from '../../hooks/useBookingRules.js'
 import WhenPicker from '../../components/booking/WhenPicker.jsx'
@@ -65,6 +65,7 @@ export default function BookRidePage() {
   const [dropping, setDropping] = useState(null)
   const [pinsEnabled, setPinsEnabled] = useState(false)
   const [giftCodes, setGiftCodes] = useState([])
+  const [locating, setLocating] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -187,6 +188,75 @@ export default function BookRidePage() {
     setError('')
     setMessage('')
     setRide(null)
+  }
+
+  /** Use a spot for the pickup or destination. Right next to a listed place
+   * (about 150 m), the listed place is used so its fixed fares apply;
+   * otherwise it's a pin priced by distance. */
+  async function chooseSpot(field, point, { fromGps = false } = {}) {
+    const near = await apiRequest(`/api/v1/points/nearby?latitude=${point.latitude}&longitude=${point.longitude}`)
+      .catch(() => null)
+    const place = near?.place
+    if (!place && !pinsEnabled) {
+      setError(fromGps
+        ? 'There’s no listed place right where you are. Search for the nearest landmark or junction instead.'
+        : 'Choose a place from the list.')
+      return
+    }
+    let label = point.label
+    if (!place && !label) {
+      try {
+        label = (await apiRequest(`/api/v1/points/describe?latitude=${point.latitude}&longitude=${point.longitude}`))?.label
+      } catch {
+        label = ''
+      }
+    }
+    const value = place ? String(place.id) : pinValue({ ...point, label: label && label.length >= 3 ? label : 'Where I am' })
+    const newArea = place?.service_area_id || near?.service_area_id
+    setForm((current) => {
+      const next = { ...current, [field]: value, vehicle_type: '' }
+      const other = field === 'origin_place_id' ? 'destination_place_id' : 'origin_place_id'
+      if (newArea && String(newArea) !== String(areaId)) {
+        next.service_area_id = String(newArea)
+        // A listed place belongs to one area; a pin works anywhere EkiMove serves.
+        if (next[other] && !isPin(next[other])) {
+          next[other] = ''
+          next[other === 'origin_place_id' ? 'origin_text' : 'destination_text'] = ''
+        }
+      }
+      const text = field === 'origin_place_id' ? 'origin_text' : 'destination_text'
+      next[text] = place ? place.name : label || 'Where I am'
+      return next
+    })
+    if (field === 'origin_place_id' && point.label && place && !pickupNote.trim()) {
+      setPickupNote(point.label.slice(0, 200))
+    }
+    setRide(null)
+    setError('')
+    setMessage(place
+      ? `${field === 'origin_place_id' ? 'Pickup' : 'Destination'}: ${place.name}, the listed place ${place.meters <= 30 ? 'right there' : `${place.meters} m away`}, so its set fare applies.`
+      : fromGps ? 'Pickup set to where you are. Add a landmark below so your driver finds you.' : '')
+  }
+
+  function locateMe() {
+    if (!navigator.geolocation) {
+      setError('This phone can’t share its location. Search for your pickup instead.')
+      return
+    }
+    setLocating(true)
+    setError('')
+    navigator.geolocation.getCurrentPosition(
+      async (pos) => {
+        await chooseSpot('origin_place_id', { latitude: pos.coords.latitude, longitude: pos.coords.longitude },
+          { fromGps: true })
+        setLocating(false)
+      },
+      () => {
+        setError('Couldn’t get your location. Allow location access for this site, or search for your pickup.')
+        setLocating(false)
+      },
+      { enableHighAccuracy: true, timeout: 15000, maximumAge: 60000 },
+    )
   }
 
   async function handleSubmit(event) {
@@ -313,7 +383,7 @@ export default function BookRidePage() {
       className="has-bottom-bar"
       onApplyBooking={applyAtonaBooking}
       title="Book a ride"
-      description="Choose your route to see the approved fares for it."
+      description="Where are you going? You’ll see the price before you book."
       actions={
         areaName && areas.length === 1 ? (
           <span className="badge badge-green">
@@ -330,6 +400,11 @@ export default function BookRidePage() {
         <form className="passenger-booking-form two-col" onSubmit={handleSubmit}>
           <div className="stack">
             <Alert tone="error">{error || loadError}</Alert>
+            {trip.faresError && (
+              <p className="small">
+                <Link to="/hire">Message a driver or book a car by the hour</Link> for places we can’t price yet.
+              </p>
+            )}
             <Alert tone="success">{message}</Alert>
 
             {areas.length === 0 && (
@@ -375,6 +450,12 @@ export default function BookRidePage() {
                 hint={form.destination_text && !form.destination_place_id ? `You said: “${form.destination_text}”` : undefined}
                 onDropPin={pinsEnabled ? (current) => setDropping({ field: 'destination_place_id', current }) : null} />
             </div>
+
+            <button type="button" className="btn btn-sm use-here" onClick={locateMe}
+              disabled={locating || loadingAreas}>
+              <Crosshair size={16} aria-hidden="true" />
+              {locating ? 'Finding you…' : 'Use where I am as pickup'}
+            </button>
 
             <SavedPlacesBar saved={saved} places={places} originId={form.origin_place_id}
               destinationId={form.destination_place_id}
@@ -437,7 +518,10 @@ export default function BookRidePage() {
 
               {trip.routeSelected && !loadingFareOptions && fareOptions.length === 0 && (
                 <p className="card muted small" role="status">
-                  No fare is set for this exact route and passenger count yet.
+                  {pinsEnabled
+                    ? 'We couldn’t price this trip. '
+                    : 'No fare is set for this exact route and passenger count yet. '}
+                  <Link to="/hire">Message a driver or book a car by the hour</Link> instead.
                 </p>
               )}
 
@@ -517,8 +601,9 @@ export default function BookRidePage() {
           initial={dropping.current} allowHere={dropping.field === 'origin_place_id'}
           onCancel={() => setDropping(null)}
           onDone={(point) => {
-            updateField({ target: { name: dropping.field, value: pinValue(point) } })
+            const field = dropping.field
             setDropping(null)
+            chooseSpot(field, point)
           }} />
       )}
     </AppShell>

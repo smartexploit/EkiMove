@@ -6201,6 +6201,40 @@ def test_places_get_pins_automatically(client, monkeypatch):
 import app.points as points_module
 
 
+def test_a_spot_right_next_to_a_listed_place_books_as_that_place(client, monkeypatch):
+    area_id, (a, b, c), _manual = _calc_area(client)
+    # Calc A is at 7.6000, 5.2200: 50 m away snaps to it, so its set fares apply.
+    near = client.get("/api/v1/points/nearby?latitude=7.60045&longitude=5.2200").json()
+    assert near["place"]["id"] == a and near["place"]["name"] == "Calc A" and near["place"]["meters"] <= 60
+    assert near["place"]["service_area_id"] == area_id and near["service_area_id"] == area_id
+    # 500 m away is still in the area, but booked as a pin priced by distance.
+    apart = client.get("/api/v1/points/nearby?latitude=7.6045&longitude=5.2200").json()
+    assert apart["place"] is None and apart["service_area_id"] == area_id
+    # Far outside: nothing.
+    assert client.get("/api/v1/points/nearby?latitude=6.5244&longitude=3.3792").json() == {
+        "place": None, "service_area_id": None}
+    assert client.get("/api/v1/points/nearby?latitude=95&longitude=5").status_code == 422
+
+
+def test_street_search_uses_free_map_data_when_google_is_off(client, monkeypatch):
+    import app.geocode as geocode_module
+    passenger = login(client, *PASSENGER_LOGIN)
+    seen = []
+    monkeypatch.setattr(settings, "geocoding_enabled", True)
+    monkeypatch.setattr(settings, "google_maps_server_key", None)
+    monkeypatch.setattr(geocode_module, "search", lambda text, center, radius: seen.append((text, radius)) or [
+        {"latitude": 7.6301234567, "longitude": 5.2201, "label": "Ajilosun Street, Ado-Ekiti, Ekiti State, Nigeria"}])
+    assert client.get("/api/v1/points/search?q=ajilosun").status_code == 401
+    found = client.get("/api/v1/points/search?q=ajilosun", headers=passenger).json()["results"]
+    assert found == [{"latitude": 7.630123, "longitude": 5.2201, "name": "Ajilosun Street",
+                      "detail": "Ado-Ekiti, Ekiti State"}]
+    assert seen == [("ajilosun, Ekiti", 30)]
+    assert client.get("/api/v1/points/search?q=aj", headers=passenger).json() == {"results": []}
+    # With Google address search set up, the app uses Google instead.
+    monkeypatch.setattr(settings, "google_maps_server_key", "key")
+    assert client.get("/api/v1/points/search?q=ajilosun", headers=passenger).json() == {"results": []}
+
+
 def _enable_pins(client, admin, allow=True):
     current = client.get(f"/api/v1/admin/fare-calculator?service_area_id={_calc_area.area_id}",
                          headers=admin).json()["formula"]
@@ -6217,8 +6251,9 @@ def test_rider_can_book_a_dropped_pin(client, monkeypatch):
     _calc_area.area_id = area_id
     pin = {"latitude": 7.6250, "longitude": 5.2200, "label": "  Blue gate\nopposite   the church "}
     quote_body = {"origin": {"place_id": a}, "destination": {"point": pin}}
-    # Switched off until the admin allows it.
-    assert client.get("/api/v1/points/settings").json() == {"enabled": False}
+    # On from the start; the admin can switch it off.
+    assert client.get("/api/v1/points/settings").json() == {"enabled": True}
+    _enable_pins(client, admin, allow=False)
     assert client.post("/api/v1/point-fare-options", json=quote_body).status_code == 409
     _enable_pins(client, admin)
     assert client.get("/api/v1/points/settings").json() == {"enabled": True}

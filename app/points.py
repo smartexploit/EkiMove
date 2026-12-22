@@ -243,3 +243,51 @@ def describe_point(latitude: float, longitude: float, current_user: User = Depen
             words.append(_tidy(part))
     label = ", ".join(words)[:120]
     return {"label": label or None}
+
+
+# A spot this close to a listed place books as that place, so its fixed fares apply.
+SNAP_M = 150
+
+
+@router.get("/points/nearby")
+def nearby_place(latitude: float, longitude: float, request: Request, db: Session = Depends(get_db)) -> dict:
+    """The listed place right next to a spot (within SNAP_M), if any, and
+    the service area the spot is in."""
+    if not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+        raise HTTPException(status_code=422, detail="That spot isn't on the map.")
+    enforce_rate_limit("point-nearby", f"ip:{client_ip(request)}", 120, 600,
+                       "Too many lookups. Please wait a few minutes.")
+    served = _served_places(db)
+    area, _drawn = service_boundary.area_for_point(db, latitude, longitude)
+    if area is not None:
+        served = [pz for pz in served if pz[0].service_area_id == area.id]
+    nearest = min(served, key=lambda pz: _km(latitude, longitude, pz[0].latitude, pz[0].longitude), default=None)
+    if nearest is None:
+        return {"place": None, "service_area_id": area.id if area else None}
+    place = nearest[0]
+    meters = round(_km(latitude, longitude, place.latitude, place.longitude) * 1000)
+    return {
+        "place": {"id": place.id, "name": place.name, "service_area_id": place.service_area_id,
+                  "meters": meters} if meters <= SNAP_M else None,
+        "service_area_id": area.id if area else (place.service_area_id if meters <= COVER_KM * 1000 else None),
+    }
+
+
+@router.get("/points/search")
+def search_streets(q: str, current_user: User = Depends(get_current_user)) -> dict:
+    """Streets and areas around Ado-Ekiti and Iworoko from free map data, for
+    when Google address search isn't set up."""
+    from app import geocode
+    text = " ".join(q.split())[:80]
+    if len(text) < 3 or not settings.geocoding_enabled or google_maps.enabled():
+        return {"results": []}
+    enforce_rate_limit("point-search", f"user:{current_user.id}", 60, 600,
+                       "Too many searches. Drop a pin on the map instead.")
+    rows = geocode.search(f"{text}, Ekiti", geocode.ADO_EKITI_CENTER, 30)
+    out = []
+    for row in rows:
+        parts = [p.strip() for p in str(row["label"]).split(",") if p.strip()]
+        out.append({"latitude": round(row["latitude"], 6), "longitude": round(row["longitude"], 6),
+                    "name": (parts[0] if parts else text)[:120],
+                    "detail": ", ".join(p for p in parts[1:3] if p.lower() != "nigeria")[:120]})
+    return {"results": out}
