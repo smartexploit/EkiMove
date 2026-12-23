@@ -27,6 +27,7 @@ from app.points import PointIn, Stop, distance_quotes, resolve_stop, router as p
 from app.calls import router as calls_router
 from app.launch_checklist import router as launch_checklist_router
 from app import fuel_pricing
+from app import fare_calculator  # noqa: E402
 from app.fare_calculator import router as fare_calculator_router
 from app.service_boundary import router as service_boundary_router
 from app.travel import router as travel_router
@@ -1027,9 +1028,10 @@ def list_active_place_fare_options(
 
     rules = booking_rules(db)
     fuel_rules = fuel_pricing.current_rules(db)
+    off = fare_calculator.switched_off_vehicles(db)
     options = []
     for fare in fares:
-        if passenger_count > max_passengers(rules, fare.vehicle_type):
+        if fare.vehicle_type in off or passenger_count > max_passengers(rules, fare.vehicle_type):
             continue
 
         amount = quote_amount(rules, fare, fare.vehicle_type, passenger_count, fuel_rules)
@@ -1043,6 +1045,20 @@ def list_active_place_fare_options(
                 "passenger_count": passenger_count,
             }
         )
+    # A vehicle with no hand-set price on this route is priced by distance, as
+    # for a dropped pin (when that's allowed and both places have map pins).
+    priced = {o["vehicle_type"] for o in options}
+    calc = fare_calculator.formula(db)
+    wanted = [v["vehicle_type"] for v in calc["vehicles"] if v["enabled"] and v["vehicle_type"] not in priced]
+    if wanted and calc.get("allow_custom_points") and None not in (
+            origin_place.latitude, origin_place.longitude, destination_place.latitude, destination_place.longitude):
+        try:
+            start = resolve_stop(db, Stop(place_id=origin_place.id), "pickup")
+            end = resolve_stop(db, Stop(place_id=destination_place.id), "destination")
+            extra, _meters = distance_quotes(db, start, end, passenger_count)
+        except HTTPException:
+            extra = []
+        options += [o for o in extra if o["vehicle_type"] in wanted]
     return options
 
 
@@ -1271,8 +1287,24 @@ def create_ride_request(
             detail="Only passenger accounts can create ride requests",
         )
     ensure_passenger_may_book(db, current_user)
+    if payload.vehicle_type in fare_calculator.switched_off_vehicles(db):
+        raise HTTPException(status_code=422, detail="That vehicle isn't available for booking yet.")
 
     use_points = payload.origin_point is not None or payload.destination_point is not None
+    # Between listed places with no hand-set price for this vehicle: priced by
+    # distance, the same way the fare was shown.
+    if (not use_points and payload.origin_place_id is not None and payload.destination_place_id is not None
+            and payload.origin_zone_id is None and payload.destination_zone_id is None
+            and payload.origin_place_id != payload.destination_place_id
+            and fare_calculator.formula(db).get("allow_custom_points")
+            and all(pl is not None and pl.latitude is not None and pl.longitude is not None
+                    for pl in (db.get(Place, payload.origin_place_id), db.get(Place, payload.destination_place_id)))
+            and db.scalar(select(PlaceFare.id).where(
+                PlaceFare.origin_place_id == payload.origin_place_id,
+                PlaceFare.destination_place_id == payload.destination_place_id,
+                PlaceFare.vehicle_type == payload.vehicle_type,
+                PlaceFare.is_active.is_(True))) is None):
+        use_points = True
     use_places = not use_points and (
         payload.origin_place_id is not None
         or payload.destination_place_id is not None

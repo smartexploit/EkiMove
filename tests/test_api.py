@@ -6346,6 +6346,45 @@ def _enable_pins(client, admin, allow=True):
     assert client.put("/api/v1/admin/fare-calculator/formula", json=current, headers=admin).status_code == 200
 
 
+def test_a_switched_off_vehicle_is_hidden_on_listed_routes_and_missing_fares_are_priced_by_distance(client, monkeypatch):
+    monkeypatch.setattr(settings, "geoapify_api_key", None)
+    admin = login(client, *ADMIN_LOGIN)
+    passenger = login(client, *PASSENGER_LOGIN)
+    area_id, (a, b, c), _manual = _calc_area(client)
+    _calc_area.area_id = area_id
+    # B to C has only a hand-set motorcycle price.
+    with session_for(client) as db:
+        db.add(PlaceFare(origin_place_id=b, destination_place_id=c, vehicle_type="motorcycle",
+                         base_amount=Decimal("600.00"), vehicle_multiplier=Decimal("1.000"),
+                         extra_passenger_amount=Decimal("0.00"), is_active=True))
+        db.commit()
+    _enable_pins(client, admin)
+    url = f"/api/v1/place-fare-options?origin_place_id={b}&destination_place_id={c}"
+    shown = {o["vehicle_type"]: o for o in client.get(url).json()}
+    assert shown["motorcycle"]["quoted_fare"] == "600.00" and shown["car"]["pricing"] == "distance"
+    # Untick motorcycles in the fare calculator: gone from listed routes too, and can't be booked.
+    formula = client.get(f"/api/v1/admin/fare-calculator?service_area_id={area_id}", headers=admin).json()["formula"]
+    for vehicle in formula["vehicles"]:
+        if vehicle["vehicle_type"] == "motorcycle":
+            vehicle["enabled"] = False
+    assert client.put("/api/v1/admin/fare-calculator/formula", json=formula, headers=admin).status_code == 200
+    shown = client.get(url).json()
+    assert [o["vehicle_type"] for o in shown] == ["car"]
+    car_price = shown[0]["quoted_fare"]
+    refused = client.post("/api/v1/ride-requests", headers=passenger, json={
+        "origin_place_id": b, "destination_place_id": c, "vehicle_type": "motorcycle", "passenger_count": 1})
+    assert refused.status_code == 422 and "isn't available" in refused.json()["detail"]
+    # The car books at the price shown, between the listed places.
+    booked = client.post("/api/v1/ride-requests", headers=passenger, json={
+        "origin_place_id": b, "destination_place_id": c, "vehicle_type": "car", "passenger_count": 1})
+    assert booked.status_code == 201, booked.text
+    assert booked.json()["quoted_fare"] == car_price
+    assert booked.json()["origin_text"] == "Calc B" and booked.json()["destination_text"] == "Calc C"
+    # A hand-set car price still wins where there is one (A to B).
+    ab = client.get(f"/api/v1/place-fare-options?origin_place_id={a}&destination_place_id={b}").json()
+    assert ab == [{**ab[0], "vehicle_type": "car", "quoted_fare": "5000.00"}]
+
+
 def test_rider_can_book_a_dropped_pin(client, monkeypatch):
     monkeypatch.setattr(settings, "geoapify_api_key", None)
     admin = login(client, *ADMIN_LOGIN)

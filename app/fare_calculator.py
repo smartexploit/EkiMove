@@ -127,6 +127,12 @@ def formula(db: Session) -> dict:
     return Formula.model_validate(DEFAULT_FORMULA).model_dump()
 
 
+def switched_off_vehicles(db: Session) -> set[str]:
+    """Vehicle types unticked in the fare calculator: not offered anywhere,
+    including on routes with prices set by hand."""
+    return {v["vehicle_type"] for v in formula(db)["vehicles"] if not v.get("enabled", True)}
+
+
 def price(vehicle: dict, meters: int) -> Decimal:
     """Starting fare + per-km price, at least the minimum, rounded to the step."""
     return finish(vehicle, formula_raw(vehicle, meters))
