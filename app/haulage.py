@@ -101,6 +101,9 @@ def create_haulage_request(
     )
     db.add(AuditLog(actor_user_id=current_user.id, action="haulage.requested", entity_type="ride_request",
                     entity_id=str(request.id), details=f"{payload.vehicle_type}: {payload.origin_text} → {payload.destination_text}"))
+    from app import notifications  # avoid an import cycle
+
+    notifications.admin_new_request(db, request, current_user)
     db.commit()
     return haulage_result(db, request)
 

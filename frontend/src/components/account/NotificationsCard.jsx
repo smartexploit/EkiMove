@@ -13,7 +13,7 @@ import {
 const WHAT = {
   driver: 'in-app calls and messages, new trip offers, payments and support replies',
   passenger: 'in-app calls and messages, your driver’s arrival, payments, quotes and support replies',
-  super_admin: 'SOS alerts and new support messages',
+  super_admin: 'every new booking and request, passenger–driver messages, SOS alerts and support messages',
 }
 
 /** Turn phone notifications on or off for this device. */

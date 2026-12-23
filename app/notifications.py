@@ -7,11 +7,14 @@ short: phones show about two lines.
 from __future__ import annotations
 
 from decimal import Decimal
+from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
 from app.models import Driver, Ride, RideRequest, User, Vehicle
 from app.push import notify, notify_admins
+
+_LAGOS = ZoneInfo("Africa/Lagos")
 
 
 def _route(request: RideRequest) -> str:
@@ -108,6 +111,7 @@ def trip_message(db: Session, ride: Ride, request: RideRequest, sender: User, bo
     target = _driver_user_id(db, ride.driver_id) if passenger_side else request.passenger_user_id
     notify(db, target, f"{_first_name(sender)}: new message", body[:120],
            url="/driver/trips" if passenger_side else "/my-rides", tag=f"chat-{ride.id}", urgent=True, ttl=600)
+    admin_chat(db, f"Trip #{ride.id} chat", f"ride-{ride.id}", sender, body, "/admin/dispatch")
 
 
 def quote_ready(db: Session, request: RideRequest) -> None:
@@ -144,3 +148,56 @@ def id_reviewed(db: Session, user_id: int, approved: bool) -> None:
     notify(db, user_id, "ID verified" if approved else "ID check needs attention",
            "Your ID is confirmed. Drivers will see you're verified." if approved
            else "We couldn't confirm your ID. Open your profile to see why.", url="/profile", tag="id-review")
+
+
+# --------------------------------------------------------------------------
+# Instant alerts for the super-admin (and staff with the matching permission)
+# about every new booking, request and message, so nothing is missed.
+# --------------------------------------------------------------------------
+
+_KIND = {"haulage": "moving job", "delivery": "delivery"}
+
+
+def _who(user: User | None) -> str:
+    return (user.full_name or "A passenger") if user else "A passenger"
+
+
+def admin_new_request(db: Session, request: RideRequest, passenger: User | None) -> None:
+    """A new ride, delivery or moving request."""
+    kind = _KIND.get(request.service_type, "ride")
+    when = (f" · {request.scheduled_for.astimezone(_LAGOS):%a %d %b, %H:%M}" if request.scheduled_for else " · now")
+    fare = f" · {_naira(request.quoted_fare)}" if request.quoted_fare else ""
+    notify_admins(db, f"New {kind} #{request.id}",
+                  f"{_who(passenger)}: {_route(request)}{fare}{when}"[:160],
+                  url="/admin/loads" if request.service_type == "haulage" else "/admin/dispatch",
+                  tag=f"admin-request-{request.id}", urgent=True, permission="dispatch")
+
+
+def admin_new_travel_booking(db: Session, booking, dep, passenger: User | None) -> None:
+    """A new travel ticket, private trip or car hire."""
+    if dep.hire_hours:
+        title = f"New car hire · {dep.hire_hours} hour{'s' if dep.hire_hours != 1 else ''}"
+    elif booking.trip_type == "private":
+        title = f"New private trip · {dep.destination}"
+    else:
+        title = f"New travel booking · {booking.seats} seat{'s' if booking.seats != 1 else ''}"
+    when = f"{dep.departs_at.astimezone(_LAGOS):%a %d %b, %H:%M}" if dep.departs_at else ""
+    notify_admins(db, title, f"{_who(passenger)}: {dep.origin} → {dep.destination} · {when} · "
+                             f"{_naira(booking.amount_total)} ({booking.ticket_code})"[:160],
+                  url="/admin/travel", tag=f"admin-travel-{booking.id}", urgent=True, permission="travel")
+
+
+def admin_new_private_request(db: Session, req, passenger: User | None, driver_name: str) -> None:
+    """A passenger messaged a driver to book a car ride or private trip."""
+    what = "car ride" if req.kind == "ride" else "private trip"
+    notify_admins(db, f"New {what} request to {driver_name}",
+                  f"{_who(passenger)}: to {req.destination}, {req.seats} "
+                  f"{'person' if req.seats == 1 else 'people'}"[:160],
+                  url="/admin/travel", tag=f"admin-private-{req.id}", urgent=True, permission="travel")
+
+
+def admin_chat(db: Session, where: str, thread: str, sender: User | None, body: str, url: str) -> None:
+    """A copy of a passenger–driver chat message, for the super-admin only.
+    One notification per chat (it updates in place), so a busy chat doesn't flood the phone."""
+    name = (sender.full_name or "Someone") if sender else "EkiMove"
+    notify_admins(db, f"{where}: {name}", body[:140], url=url, tag=f"admin-chat-{thread}")

@@ -474,6 +474,9 @@ def send_hire_message(departure_id: int, payload: ChatIn, current_user: User = D
     first = (current_user.full_name or "").split()[0] if current_user.full_name else "EkiMove"
     travel._notify(db, driver.user_id if to_driver else booking.user_id, f"Message from {first}", body[:140],
                    url="/driver/travel" if to_driver else "/hire")
+    from app import notifications  # avoid an import cycle
+
+    notifications.admin_chat(db, f"Car hire #{booking.id} chat", f"hire-{dep.id}", current_user, body, "/admin/travel")
     db.commit()
     return {"messages": _messages(db, dep, current_user), "open": True}
 

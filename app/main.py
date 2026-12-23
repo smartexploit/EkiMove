@@ -1479,9 +1479,10 @@ def create_ride_request(
         request.pricing = "route" if use_places else "zone"
 
     db.add(request)
+    db.flush()
     if payload.promo_code and payload.promo_code.strip():
-        db.flush()
         promos.apply_code(db, current_user, request, payload.promo_code)
+    notifications.admin_new_request(db, request, current_user)
     try:
         db.commit()
         db.refresh(request)

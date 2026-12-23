@@ -4686,6 +4686,28 @@ def subscribe(client, headers, endpoint=FCM_ENDPOINT):
     assert response.status_code == 200, response.text
 
 
+def test_the_super_admin_phone_hears_every_new_booking_and_chat_message(client, quiet_messaging_and_push):
+    pushed = quiet_messaging_and_push
+    admin = login(client, *ADMIN_LOGIN)
+    subscribe(client, admin, "https://fcm.googleapis.com/fcm/send/admin-phone")
+
+    def admin_alerts():
+        return [json.loads(p["payload"]) for p in pushed if "admin-phone" in p["endpoint"]]
+
+    passenger, driver, request_id = create_assigned_ride(client)
+    new = [a for a in admin_alerts() if a["title"] == f"New ride #{request_id}"]
+    assert new and new[0]["url"] == "/admin/dispatch" and "→" in new[0]["body"]
+    assert [p for p in pushed if "admin-phone" in p["endpoint"]][0]["urgent"] is True
+    # A passenger messages the driver: the admin gets a copy, one per chat.
+    ride_id = get_ride_id_from_request(client, request_id, passenger)
+    sent = client.post(f"/api/v1/rides/{ride_id}/messages", json={"body": "I'm at the main gate"}, headers=passenger)
+    assert sent.status_code == 201, sent.text
+    chat = [a for a in admin_alerts() if a["title"].startswith(f"Trip #{ride_id} chat")]
+    assert chat and chat[-1]["body"] == "I'm at the main gate" and chat[-1]["tag"] == f"admin-chat-ride-{ride_id}"
+    # Passengers and drivers don't get each other's admin copies.
+    assert not [p for p in pushed if "admin-phone" not in p["endpoint"] and "admin-chat" in p["payload"]]
+
+
 def test_trip_events_notify_the_right_phones(client, quiet_messaging_and_push):
     pushed = quiet_messaging_and_push
     passenger = login(client, "08000000001", "Passenger-Test-Password-1!")

@@ -252,6 +252,9 @@ def create_delivery(payload: DeliveryCreate, current_user: User = Depends(get_cu
         promos.apply_code(db, current_user, request, payload.promo_code)
     db.add(AuditLog(actor_user_id=current_user.id, action="delivery.requested", entity_type="ride_request",
                     entity_id=str(request.id), details=f"{payload.size} package to {recipient_name}."))
+    from app import notifications  # avoid an import cycle
+
+    notifications.admin_new_request(db, request, current_user)
     db.commit()
     from app.dispatch import advance_dispatch  # avoid an import cycle
 

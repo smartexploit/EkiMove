@@ -693,6 +693,9 @@ def book_seats(payload: BookingIn, current_user: User = Depends(get_current_user
             if payload.trip_type == "private" else
             f"{payload.seats} seat(s) to {dep.destination} ({booking.ticket_code})."))
     queue_ticket_email(db, booking, "booked")
+    from app import notifications  # avoid an import cycle
+
+    notifications.admin_new_travel_booking(db, booking, dep, current_user)
     db.commit()
     return {"booking": booking_view(db, booking, dep), "payment": _payment_options()}
 

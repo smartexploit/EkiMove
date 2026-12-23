@@ -197,6 +197,9 @@ def create_request(payload: RequestIn, current_user: User = Depends(get_current_
                                         f"{'person' if payload.seats == 1 else 'people'}.")
     travel._audit(db, current_user.id, "travel.private_request_created", "private_request", req.id,
                   f"To {destination}.")
+    from app import notifications  # avoid an import cycle
+
+    notifications.admin_new_private_request(db, req, current_user, found[1].full_name or "a driver")
     travel._notify(db, found[1].id, "New car ride request" if payload.kind == "ride" else "New private trip request",
                    f"{_first(current_user)} wants {what} to {destination}. Reply in Travel trips.",
                    url="/driver/travel")
@@ -230,6 +233,10 @@ def passenger_message(request_id: int, payload: MessageIn, current_user: User = 
     driver = db.get(Driver, req.driver_id)
     travel._notify(db, driver.user_id, f"Message from {_first(current_user)}", hide_numbers(body)[:140],
                    url="/driver/travel")
+    from app import notifications  # avoid an import cycle
+
+    notifications.admin_chat(db, f"Driver request #{req.id} chat", f"private-{req.id}", current_user, body,
+                             "/admin/travel")
     db.commit()
     return request_view(db, req, current_user)
 
@@ -378,6 +385,10 @@ def driver_message(request_id: int, payload: MessageIn, current_user: User = Dep
     _say(db, req, current_user, body)
     travel._notify(db, req.passenger_user_id, f"Message from {_first(current_user)}, your driver",
                    hide_numbers(body)[:140], url="/travel")
+    from app import notifications  # avoid an import cycle
+
+    notifications.admin_chat(db, f"Driver request #{req.id} chat", f"private-{req.id}", current_user, body,
+                             "/admin/travel")
     db.commit()
     return request_view(db, req, current_user)
 
