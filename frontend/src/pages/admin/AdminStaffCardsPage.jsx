@@ -4,6 +4,7 @@ import AdminShell from '../../layouts/AdminShell.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import { apiRequest, downloadFile, fetchImageUrl } from '../../services/authService.js'
 import { nameTyping } from '../../utils/inputRules.js'
+import { shrinkPhoto } from '../../utils/shrinkPhoto.js'
 
 const STATUS = {
   valid: ['Valid', 'badge-green'],
@@ -52,7 +53,7 @@ function IssueForm({ nextNumber, onIssued }) {
     form.append('title', title)
     if (expires) form.append('expires_on', expires)
     if (number.trim()) form.append('staff_number', number.trim())
-    if (photo) form.append('photo', photo)
+    if (photo) form.append('photo', await shrinkPhoto(photo, { maxSide: 1200 }))
     try {
       const card = await apiRequest('/api/v1/admin/staff-cards', { method: 'POST', body: form })
       setName('')
@@ -179,7 +180,7 @@ function CardRow({ card, onChanged }) {
     setBusy('photo')
     setError('')
     const form = new FormData()
-    form.append('photo', file)
+    form.append('photo', await shrinkPhoto(file, { maxSide: 1200 }))
     try {
       await apiRequest(`/api/v1/admin/staff-cards/${card.id}/photo`, { method: 'POST', body: form })
       setPhotoVersion((v) => v + 1)

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import Alert from '../ui/Alert.jsx'
 import { apiRequest } from '../../services/authService.js'
 import { LATEST_YEAR, OLDEST_YEAR, vehicleDetailsProblem, vehicleGroup } from '../../utils/vehicles.js'
+import { shrinkFormPhotos } from '../../utils/shrinkPhoto.js'
 
 const MODEL_EXAMPLES = {
   motorcycle: 'e.g. Bajaj Boxer', car: 'e.g. Toyota Corolla', moving: 'e.g. Toyota Hiace', bus: 'e.g. Toyota Coaster',
@@ -16,6 +17,7 @@ export default function VehicleDetailsForm({ vehicle, onSaved }) {
   async function submit(event) {
     event.preventDefault()
     const form = new FormData(event.currentTarget)
+    await shrinkFormPhotos(form, ['vehicle_photo'])
     const problem = vehicleDetailsProblem(form, { photoRequired: !vehicle.photo_available })
     if (problem) {
       setError(problem)

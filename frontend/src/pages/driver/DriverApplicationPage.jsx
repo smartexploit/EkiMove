@@ -12,6 +12,7 @@ import {
   NAME_MAX, PASSWORD_MAX, PASSWORD_MIN, emailProblem, nameProblem, nameTyping, nigerianMobile, passwordProblem,
   phoneProblem, phoneTyping,
 } from '../../utils/inputRules.js'
+import { shrinkFormPhotos } from '../../utils/shrinkPhoto.js'
 
 /** Keep stray characters out of an (uncontrolled) field as it's typed. */
 const filterWith = (rule) => (event) => {
@@ -49,6 +50,7 @@ export default function DriverApplicationPage() {
 
     const formElement = event.currentTarget
     const form = new FormData(formElement)
+    await shrinkFormPhotos(form, ['face_photo', 'vehicle_photo'])
     const email = String(form.get('email') || '').trim().toLowerCase()
     const plate = String(form.get('plate_number') || '').trim().replace(/\s+/g, ' ')
     const problem =

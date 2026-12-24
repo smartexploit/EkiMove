@@ -35,7 +35,7 @@ class Settings(BaseSettings):
     # Interactive API docs (/docs). Off in production unless switched on.
     api_docs_enabled: bool | None = None
     # Largest request body accepted, in bytes (driver photos are up to 5 MB).
-    max_request_bytes: int = 6 * 1024 * 1024
+    max_request_bytes: int = 12 * 1024 * 1024  # two full-size phone photos plus the form
 
     # Redis connection settings for shared login rate limiting
     redis_url: str | None = None

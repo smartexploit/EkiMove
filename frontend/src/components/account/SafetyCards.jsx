@@ -5,6 +5,7 @@ import Select from '../ui/Select.jsx'
 import { getMyVerification, saveEmergencyContact, submitVerification } from '../../services/tripService.js'
 import { formatShortDate } from '../../utils/format.js'
 import { nameTyping, phoneTyping } from '../../utils/inputRules.js'
+import { shrinkPhoto } from '../../utils/shrinkPhoto.js'
 
 export function EmergencyContactCard({ initial }) {
   const [name, setName] = useState(initial?.name || '')
@@ -83,7 +84,7 @@ export function VerificationCard() {
     const data = new FormData()
     data.append('id_type', form.id_type)
     data.append('id_number', form.id_number.trim())
-    data.append('id_photo', file)
+    data.append('id_photo', await shrinkPhoto(file, { maxSide: 2200, quality: 0.88 }))
     try {
       const result = await submitVerification(data)
       setState((current) => ({ ...current, ...result }))
