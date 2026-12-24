@@ -27,7 +27,7 @@ MOVING_VEHICLE_TYPES = set(HAULAGE_TYPES)
 # Travel buses carry students on long trips (seats booked ahead); they never get town rides.
 TRAVEL_VEHICLE_TYPES = {"bus"}
 DRIVER_VEHICLE_TYPES = {"motorcycle", "car"} | MOVING_VEHICLE_TYPES | TRAVEL_VEHICLE_TYPES
-SEAT_LIMITS = {"motorcycle": 2, "car": 4, "big_car": 6, "van": 8, "dyna": 2, "bus": 60}
+SEAT_LIMITS = {"motorcycle": 2, "car": 4, "big_car": 6, "van": 8, "dyna": 2, "truck": 2, "bus": 60}
 PLATE_PATTERN = r"[A-Z0-9][A-Z0-9 -]{3,13}[A-Z0-9]"
 
 

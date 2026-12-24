@@ -26,7 +26,7 @@ export const POLICIES = [
       ]],
       ['Booking and fares', [
         'Ride fares are fixed in advance for each approved route and vehicle and are shown before you book. A second motorcycle passenger, where allowed, costs the extra charge shown in the app.',
-        'Loads (big cars, vans and dyna trucks) are priced by a quote agreed with EkiMove support. A quote is only binding once you accept it in the app.',
+        'Loads (big cars, vans, dyna trucks and big trucks) are priced by a quote agreed with EkiMove support. A quote is only binding once you accept it in the app.',
         'EkiMove offers your request to available drivers but cannot guarantee that a driver will be found or how long it will take.',
       ]],
       ['Package deliveries', [

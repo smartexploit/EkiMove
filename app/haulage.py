@@ -1,4 +1,4 @@
-"""Loads and luggage: big cars, vans and dyna trucks, priced by quote.
+"""Loads and luggage: big cars, vans, dyna trucks and big trucks, priced by quote.
 
 1. The customer describes the load and route; a support chat opens with it.
 2. EkiMove support agrees the price and terms in that chat and sends a quote.
@@ -55,7 +55,7 @@ def haulage_result(db: Session, request: RideRequest) -> dict:
 
 class HaulageCreate(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
-    vehicle_type: Literal["big_car", "van", "dyna"]
+    vehicle_type: Literal["big_car", "van", "dyna", "truck"]
     origin_text: str = Field(min_length=3, max_length=255)
     destination_text: str = Field(min_length=3, max_length=255)
     load_description: str = Field(min_length=5, max_length=1500)

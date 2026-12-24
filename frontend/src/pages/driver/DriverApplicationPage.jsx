@@ -27,7 +27,7 @@ const VEHICLE_KINDS = [
   ['moving', 'Moving vehicle', 'Big car, van or Dyna truck for moving jobs', Truck],
   ['bus', 'Travel bus', 'Long trips where students book seats ahead (14 to 60 seats)', Bus],
 ]
-const DEFAULT_SEATS = { motorcycle: 1, car: 4, big_car: 2, van: 2, dyna: 1, bus: 18 }
+const DEFAULT_SEATS = { motorcycle: 1, car: 4, big_car: 2, van: 2, dyna: 1, truck: 1, bus: 18 }
 const MODEL_EXAMPLES = {
   motorcycle: 'e.g. Bajaj Boxer', car: 'e.g. Toyota Corolla', moving: 'e.g. Toyota Hiace or Mitsubishi Canter',
   bus: 'e.g. Toyota Hiace or Toyota Coaster',

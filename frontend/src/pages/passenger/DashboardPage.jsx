@@ -18,6 +18,9 @@ export default function DashboardPage() {
   const rules = useBookingRules()
   const unread = useSupportUnread()
   const motorcycleMax = rules.max_passengers?.motorcycle ?? 1
+  // Hide vehicles switched off in the fare calculator. Until the rules load,
+  // keep the motorcycle hidden so it never flashes up when it's off.
+  const vehiclesOff = Array.isArray(rules.vehicles_off) ? rules.vehicles_off : ['motorcycle']
 
   useEffect(() => {
     let active = true
@@ -46,27 +49,31 @@ export default function DashboardPage() {
           </h1>
           <p>Choose how you want to travel. You'll see the fare for your exact route before you book.</p>
           <nav className="ride-picker" aria-label="Choose a vehicle">
-            <Link className="ride-pick" to="/book-ride?vehicle=car">
-              <span className="ride-pick-icon"><VehicleIcon type="car" /></span>
-              <span className="ride-pick-title">Car</span>
-              <span className="ride-pick-sub">Up to 4 passengers</span>
-            </Link>
-            <Link className="ride-pick" to="/book-ride?vehicle=motorcycle">
-              <span className="ride-pick-icon"><VehicleIcon type="motorcycle" /></span>
-              <span className="ride-pick-title">Motorcycle</span>
-              <span className="ride-pick-sub">
-                {motorcycleMax >= 2 ? '1 passenger, 2nd at extra cost' : '1 passenger'}
-              </span>
-            </Link>
+            {!vehiclesOff.includes('car') && (
+              <Link className="ride-pick" to="/book-ride?vehicle=car">
+                <span className="ride-pick-icon"><VehicleIcon type="car" /></span>
+                <span className="ride-pick-title">Car</span>
+                <span className="ride-pick-sub">Up to {rules.max_passengers?.car ?? 4} passengers</span>
+              </Link>
+            )}
+            {!vehiclesOff.includes('motorcycle') && (
+              <Link className="ride-pick" to="/book-ride?vehicle=motorcycle">
+                <span className="ride-pick-icon"><VehicleIcon type="motorcycle" /></span>
+                <span className="ride-pick-title">Motorcycle</span>
+                <span className="ride-pick-sub">
+                  {motorcycleMax >= 2 ? '1 passenger, 2nd at extra cost' : '1 passenger'}
+                </span>
+              </Link>
+            )}
             <Link className="ride-pick" to="/hire">
               <span className="ride-pick-icon"><Clock size={24} aria-hidden="true" /></span>
               <span className="ride-pick-title">Car by the hour</span>
-              <span className="ride-pick-sub">A car and driver, 2 hours to a full day</span>
+              <span className="ride-pick-sub">A car and driver, 1 hour to a full day</span>
             </Link>
             <Link className="ride-pick" to="/move-a-load">
               <span className="ride-pick-icon"><Truck size={24} aria-hidden="true" /></span>
               <span className="ride-pick-title">Move a load</span>
-              <span className="ride-pick-sub">Van, big car or dyna</span>
+              <span className="ride-pick-sub">Vans and trucks, Ekiti to any state</span>
             </Link>
             <Link className="ride-pick" to="/send-package">
               <span className="ride-pick-icon"><Package size={24} aria-hidden="true" /></span>

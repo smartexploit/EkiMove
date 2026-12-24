@@ -7,7 +7,7 @@ export default function VehicleIcon({ type, size = 26 }) {
     ? Motorbike
     : ['minibus', 'bus', 'van'].includes(value)
       ? Bus
-      : value === 'tricycle' || value === 'dyna'
+      : ['tricycle', 'dyna', 'truck'].includes(value)
         ? Truck
         : Car
 

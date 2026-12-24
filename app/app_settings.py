@@ -4,7 +4,7 @@
 * A motorcycle carries 1 passenger; a second one is allowed only when the
   super-admin switches it on, at an extra charge they set. A route's own
   "extra passenger" amount for motorcycles overrides that default charge.
-* Big cars, vans and dyna trucks are for loads (haulage) and are priced by
+* Big cars, vans, dyna trucks and big trucks are for loads (haulage) and are priced by
   quote, not by fixed route fares.
 """
 
@@ -29,6 +29,7 @@ HAULAGE_TYPES = {
     "big_car": "Big car (SUV / Sienna)",
     "van": "Van or bus",
     "dyna": "Dyna truck",
+    "truck": "Big truck",
 }
 PASSENGER_LIMITS = {"car": 4, "tricycle": 3, "minibus": 8}
 DEFAULT_PASSENGER_LIMIT = 4
@@ -122,7 +123,10 @@ def quote_amount(rules: dict, fare, vehicle_type: str, passenger_count: int, fue
 
 @router.get("/booking-rules", tags=["booking"])
 def public_booking_rules(db: Session = Depends(get_db)) -> dict:
-    return booking_rules(db)
+    from app import fare_calculator  # imported here: fare_calculator imports this module
+
+    # vehicles_off: unticked in the fare calculator, so screens can hide them.
+    return {**booking_rules(db), "vehicles_off": sorted(fare_calculator.switched_off_vehicles(db))}
 
 
 class SettingsUpdate(BaseModel):

@@ -1,6 +1,6 @@
 import { isMotorcycle, titleCase } from './format.js'
 
-const LOAD_VEHICLES = { big_car: 'Big car', van: 'Van or bus', dyna: 'Dyna truck' }
+const LOAD_VEHICLES = { big_car: 'Big car', van: 'Van or bus', dyna: 'Dyna truck', truck: 'Big truck' }
 
 export function vehicleLabel(type) {
   if (isMotorcycle(type)) return 'Motorcycle'
@@ -23,6 +23,7 @@ export const MOVING_VEHICLES = [
   ['big_car', 'Big car (SUV / Sienna)', 6],
   ['van', 'Van or bus', 8],
   ['dyna', 'Dyna truck', 2],
+  ['truck', 'Big truck', 2],
 ]
 // Travel buses carry students on long trips with seats booked ahead; they never get town rides.
 export const SEAT_LIMITS = { motorcycle: 2, car: 4, ...Object.fromEntries(MOVING_VEHICLES.map(([v, , n]) => [v, n])), bus: 60 }

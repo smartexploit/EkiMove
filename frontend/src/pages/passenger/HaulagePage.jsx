@@ -16,6 +16,7 @@ const VEHICLES = [
   ['big_car', 'Big car', 'SUV or Sienna: luggage, a few boxes'],
   ['van', 'Van or bus', 'Furniture, a small move, many bags'],
   ['dyna', 'Dyna truck', 'Heavy or bulky loads, building materials'],
+  ['truck', 'Big truck', 'A full house or shop, long trips to other states'],
 ]
 
 const EMPTY = { vehicle_type: 'van', origin_text: '', destination_text: '', load_description: '', when: '' }
@@ -137,7 +138,7 @@ export default function HaulagePage() {
   return (
     <AppShell
       title="Move a load"
-      description="Big cars, vans and dyna trucks for luggage, furniture and goods within Ekiti."
+      description="Big cars, vans and trucks for luggage, furniture and goods, within Ekiti or from Ekiti to any state."
     >
       <div className="two-col">
         <form className="card stack" onSubmit={submit} aria-labelledby="load-form-title">

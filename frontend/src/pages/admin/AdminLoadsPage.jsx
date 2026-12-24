@@ -82,7 +82,7 @@ export default function AdminLoadsPage() {
   return (
     <AdminShell
       title="Load bookings"
-      description="Vans, big cars and dyna trucks. Agree the price in the support chat, then send the quote here."
+      description="Vans, big cars, dyna trucks and big trucks. Agree the price in the support chat, then send the quote here."
     >
       <div className="stack">
         <div className="chip-row" aria-label="Filter">

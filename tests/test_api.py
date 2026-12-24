@@ -3762,6 +3762,16 @@ def test_haulage_quote_accept_dispatch_and_pay(client):
     assert payment["amount"] == "25000.00"
 
 
+def test_a_big_truck_can_be_requested_for_a_move_to_another_state(client):
+    passenger = login(client, *PASSENGER_LOGIN)
+    created = client.post("/api/v1/haulage-requests", headers=passenger, json={
+        "vehicle_type": "truck", "origin_text": "Oja Oba, Ado-Ekiti", "destination_text": "Ikeja, Lagos",
+        "load_description": "A 3-bedroom flat", "scheduled_for": "2026-12-28T08:00:00+01:00"})
+    assert created.status_code == 201, created.text
+    assert created.json()["vehicle_type"] == "truck" and created.json()["status"] == "quote_requested"
+    assert client.get("/api/v1/booking-rules").json()["vehicles_off"] == []
+
+
 def test_haulage_quote_can_be_declined_or_cancelled_free(client):
     passenger = login(client, *PASSENGER_LOGIN)
     admin = login(client, *ADMIN_LOGIN)
@@ -6410,6 +6420,8 @@ def test_a_switched_off_vehicle_is_hidden_on_listed_routes_and_missing_fares_are
     assert client.put("/api/v1/admin/fare-calculator/formula", json=formula, headers=admin).status_code == 200
     shown = client.get(url).json()
     assert [o["vehicle_type"] for o in shown] == ["car"]
+    # The dashboard learns which vehicles to hide from the booking rules.
+    assert client.get("/api/v1/booking-rules").json()["vehicles_off"] == ["motorcycle"]
     car_price = shown[0]["quoted_fare"]
     refused = client.post("/api/v1/ride-requests", headers=passenger, json={
         "origin_place_id": b, "destination_place_id": c, "vehicle_type": "motorcycle", "passenger_count": 1})
