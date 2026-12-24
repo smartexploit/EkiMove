@@ -10,7 +10,7 @@ import { formatDateTime, formatNaira } from '../../utils/format.js'
 import { whenVisible } from '../../utils/whenVisible.js'
 
 const naira = (value) => formatNaira(value, { decimals: 0 })
-const REFRESH_MS = 20000
+const REFRESH_MS = 60000
 
 const ACTION_LABELS = {
   'ride.status_changed': 'Trip status changed',

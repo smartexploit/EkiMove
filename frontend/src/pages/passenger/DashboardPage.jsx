@@ -21,7 +21,7 @@ export default function DashboardPage() {
 
   useEffect(() => {
     let active = true
-    apiRequest('/api/v1/ride-requests/my-rides')
+    apiRequest('/api/v1/ride-requests/my-rides?limit=5')
       .then((data) => {
         if (!active || !Array.isArray(data)) return
         setActiveRide(data.find(isActiveRide) || null)

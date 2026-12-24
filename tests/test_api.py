@@ -1095,6 +1095,24 @@ def test_my_rides_returns_only_authenticated_passengers_requests(client):
     assert second_history.json() == []
 
 
+def test_my_rides_limit_returns_only_the_newest_bookings(client):
+    headers = {"Authorization": f"Bearer {login_as_passenger(client)}"}
+    first = client.post("/api/v1/ride-requests", json=ride_payload(), headers=headers)
+    assert first.status_code == 201, first.text
+    cancelled = client.post(f"/api/v1/ride-requests/{first.json()['id']}/cancel",
+                            json={"reason": "Changed plans"}, headers=headers)
+    assert cancelled.status_code == 200, cancelled.text
+    second = client.post("/api/v1/ride-requests", json=ride_payload(), headers=headers)
+    assert second.status_code == 201, second.text
+
+    everything = client.get("/api/v1/ride-requests/my-rides", headers=headers).json()
+    assert [r["id"] for r in everything] == [second.json()["id"], first.json()["id"]]
+    newest = client.get("/api/v1/ride-requests/my-rides?limit=1", headers=headers)
+    assert newest.status_code == 200, newest.text
+    assert [r["id"] for r in newest.json()] == [second.json()["id"]]
+    assert client.get("/api/v1/ride-requests/my-rides?limit=0", headers=headers).status_code == 422
+
+
 def _login_as_super_admin(client):
     response = client.post(
         "/api/v1/auth/login",

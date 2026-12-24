@@ -10,7 +10,7 @@ import { formatPickupTime } from '../../utils/schedule.js'
 import { TRIP_BOOKED_EVENT, tripStage } from '../../utils/tripStage.js'
 
 const FAST_MS = 5000
-const SLOW_MS = 30000
+const SLOW_MS = 60000
 const SEEN_KEY = 'ekimove.tripGuideSeen'
 const LIVE_KEY = 'ekimove.tripGuideLive'
 
@@ -127,7 +127,7 @@ export default function TripGuide() {
       window.clearTimeout(timer.current)
       let next = null
       try {
-        const list = await apiRequest('/api/v1/ride-requests/my-rides')
+        const list = await apiRequest('/api/v1/ride-requests/my-rides?limit=5')
         next = Array.isArray(list) ? pick(list) : null
       } catch {
         /* try again shortly */

@@ -92,7 +92,7 @@ export default function AdminDispatchPage() {
 
   // Keep the automatic-offer status fresh without disturbing a selection.
   useEffect(() => {
-    const timer = window.setInterval(whenVisible(() => loadRequests(true)), 5000)
+    const timer = window.setInterval(whenVisible(() => loadRequests(true)), 10000)
     return () => window.clearInterval(timer)
   }, [loadRequests])
 

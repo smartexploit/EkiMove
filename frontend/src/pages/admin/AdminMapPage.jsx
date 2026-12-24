@@ -10,7 +10,7 @@ import { markDelivered } from '../../services/deliveryService.js'
 import { formatDateTime } from '../../utils/format.js'
 import { whenVisible } from '../../utils/whenVisible.js'
 
-const REFRESH_MS = 10000
+const REFRESH_MS = 15000
 const STATE = {
   free: ['Free', 'driver'],
   offered: ['Offered a trip', 'driver-offered'],

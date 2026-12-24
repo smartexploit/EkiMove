@@ -27,7 +27,7 @@ export default function DriverRoster() {
       .then((list) => active && setDrivers(list))
       .catch((err) => active && setError(err.message || 'Could not load drivers.'))
     run()
-    const timer = window.setInterval(() => document.visibilityState === 'visible' && run(), 15000)
+    const timer = window.setInterval(() => document.visibilityState === 'visible' && run(), 30000)
     return () => {
       active = false
       window.clearInterval(timer)

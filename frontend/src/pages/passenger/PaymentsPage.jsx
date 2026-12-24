@@ -158,7 +158,7 @@ export default function PaymentsPage() {
 
   useEffect(() => {
     let active = true
-    apiRequest('/api/v1/ride-requests/my-rides')
+    apiRequest('/api/v1/ride-requests/my-rides?limit=10')
       .then((data) => {
         if (!active) return
         const assigned = Array.isArray(data)

@@ -345,7 +345,7 @@ def tool_get_my_rides(ctx: ToolContext) -> dict:
     if ctx.user.role == "passenger":
         from app.main import list_my_ride_requests
 
-        rides = list_my_ride_requests(current_user=ctx.user, db=ctx.db)[:5]
+        rides = list_my_ride_requests(limit=5, current_user=ctx.user, db=ctx.db)
         return {
             "status": "ok",
             "role": "passenger",

@@ -54,7 +54,7 @@ from app.dispatch import advance_dispatch, assign_driver, dispatch_summary, rout
 from app.app_settings import booking_rules, is_motorcycle, max_passengers, quote_amount, router as app_settings_router, seats_needed
 from app.earnings import record_trip_earning, ride_earning_preview, router as earnings_router
 from decimal import Decimal, ROUND_HALF_UP
-from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Request, status
+from fastapi import BackgroundTasks, Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import func, select, text
@@ -1102,10 +1102,15 @@ def list_active_fare_options(
 
 @app.get("/api/v1/ride-requests/my-rides", tags=["booking"])
 def list_my_ride_requests(
+    limit: int | None = Query(default=None, ge=1, le=100),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list[dict[str, object]]:
-    """Return the passenger's ride requests and any assigned ride IDs."""
+    """Return the passenger's ride requests and any assigned ride IDs.
+
+    ``limit`` returns only the newest bookings: screens that check often for
+    the trip in progress ask for a few, so they don't reload the whole history.
+    """
     if current_user.role != "passenger":
         raise HTTPException(
             status_code=403,
@@ -1117,6 +1122,7 @@ def list_my_ride_requests(
         select(RideRequest)
         .where(RideRequest.passenger_user_id == current_user.id)
         .order_by(RideRequest.created_at.desc(), RideRequest.id.desc())
+        .limit(limit)
     ).all()
 
     request_ids = [item.id for item in requests]

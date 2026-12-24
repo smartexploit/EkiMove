@@ -226,11 +226,17 @@ export default function MyRidesPage() {
   useEffect(() => {
     let active = true
 
+    // Check every 10 seconds while a trip is open, else once a minute, and
+    // never while the app is in the background.
+    let hasOpenTrip = false
+    let ticks = 0
     async function fetchRides() {
       try {
         const data = await apiRequest('/api/v1/ride-requests/my-rides')
         if (active) {
-          setRides(Array.isArray(data) ? data : [])
+          const list = Array.isArray(data) ? data : []
+          hasOpenTrip = list.some(isActiveRide)
+          setRides(list)
           setError('')
         }
       } catch (err) {
@@ -243,7 +249,11 @@ export default function MyRidesPage() {
     }
 
     fetchRides()
-    const intervalId = window.setInterval(fetchRides, 10000)
+    const intervalId = window.setInterval(() => {
+      ticks += 1
+      if (document.visibilityState !== 'visible') return
+      if (hasOpenTrip || ticks % 6 === 0) fetchRides()
+    }, 10000)
 
     return () => {
       active = false
