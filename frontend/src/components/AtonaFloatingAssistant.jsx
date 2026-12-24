@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { ArrowRight, RotateCcw, Send, Sparkles, X } from 'lucide-react'
+import { ArrowRight, RotateCcw, Send, Sparkles, ThumbsDown, ThumbsUp, X } from 'lucide-react'
 import { LogoMark } from './brand/Logo.jsx'
 import FormattedText from './atona/FormattedText.jsx'
 import useAtonaStatus from '../hooks/useAtonaStatus.js'
@@ -29,19 +29,39 @@ function welcomeFor({ signedIn, role, name }) {
     return `${hello}I'm Atọ́nà, EkiMove's guide. Ask me about fares, places we cover, how payment works or driving with us, in English or Pidgin.`
   }
   if (role === 'driver') {
-    return `${hello}I'm Atọ́nà. I can check your trips and driver status, or answer questions about how EkiMove works.`
+    return `${hello}I'm Atọ́nà. I can check why offers aren't coming, your earnings and payouts, or your trips.`
   }
-  return `${hello}I'm Atọ́nà. I can check a fare, find your ride and its driver, or explain how to pay. Wetin you need?`
+  return `${hello}I'm Atọ́nà. I can check a fare, find your driver, sort out a payment or get the team to help. Wetin you need?`
 }
 
 function suggestionsFor({ signedIn, role }) {
   if (!signedIn) {
-    return ['How does EkiMove work?', 'Which places do you cover?', 'How do I pay?', 'How can I drive with EkiMove?']
+    return ['How does EkiMove work?', 'Hire a car by the hour', 'Trips to Lagos or Ibadan?', 'How can I drive with EkiMove?']
   }
   if (role === 'driver') {
-    return ['Show my trips', 'Am I approved to drive?', 'How do I go online?']
+    return ["Why am I not getting rides?", 'My earnings and payouts', 'Show my trips']
   }
-  return ["Where's my ride?", 'Check a fare', 'How do I pay?', 'Which places do you cover?']
+  return ["Where's my driver?", 'I paid but it says unpaid', 'Hire a car for 3 hours', 'Talk to a person']
+}
+
+function Feedback({ token }) {
+  const [sent, setSent] = useState(null)
+  if (!token) return null
+  async function rate(helpful) {
+    setSent(helpful)
+    try {
+      await apiRequest('/api/v1/atona/feedback', { method: 'POST', body: JSON.stringify({ token, helpful }) })
+    } catch {
+      // Rating is a nice-to-have; ignore failures.
+    }
+  }
+  if (sent !== null) return <p className="atona-feedback-done">{sent ? 'Thanks!' : 'Thanks, we’ll use this to improve.'}</p>
+  return (
+    <div className="atona-feedback" role="group" aria-label="Was this helpful?">
+      <button type="button" onClick={() => rate(true)} aria-label="Helpful"><ThumbsUp size={15} aria-hidden="true" /></button>
+      <button type="button" onClick={() => rate(false)} aria-label="Not helpful"><ThumbsDown size={15} aria-hidden="true" /></button>
+    </div>
+  )
 }
 
 function TripCard({ draft, onUse }) {
@@ -224,6 +244,10 @@ export default function AtonaFloatingAssistant({ onApplyBooking }) {
           text: result.reply || "Sorry, I couldn't prepare an answer. Please try again.",
           draft: result.booking_draft?.fares?.length ? result.booking_draft : null,
           needsSignIn: Boolean(result.needs_sign_in) && !result.signed_in,
+          actions: Array.isArray(result.actions)
+            ? result.actions.filter((a) => typeof a?.to === 'string' && a.to.startsWith('/') && !a.to.startsWith('//'))
+            : [],
+          token: result.feedback_token || null,
         },
       ])
     } catch (err) {
@@ -335,6 +359,17 @@ export default function AtonaFloatingAssistant({ onApplyBooking }) {
               <div key={index} className={`atona-message atona-message-${item.role}`}>
                 {item.role === 'assistant' ? <FormattedText text={item.text} /> : <p>{item.text}</p>}
                 {item.draft && <TripCard draft={item.draft} onUse={applyDraft} />}
+                {item.actions?.length > 0 && (
+                  <div className="atona-signin">
+                    {item.actions.map((action, n) => (
+                      <Link key={action.to} className={`atona-btn${n === 0 ? ' atona-btn-primary' : ''}`}
+                        to={action.to} onClick={closePanel}>
+                        {action.label} <ArrowRight size={16} aria-hidden="true" />
+                      </Link>
+                    ))}
+                  </div>
+                )}
+                {item.role === 'assistant' && <Feedback token={item.token} />}
                 {item.needsSignIn && (
                   <div className="atona-signin">
                     <Link className="atona-btn atona-btn-primary" to="/login" state={returnState}>

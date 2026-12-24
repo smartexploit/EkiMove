@@ -508,3 +508,33 @@
   outline: none;
   box-shadow: 0 24px 60px rgba(4, 30, 22, 0.3), 0 0 0 1px rgba(16, 32, 26, 0.06);
 }
+
+.atona-feedback {
+  display: flex;
+  gap: 4px;
+  margin-top: 6px;
+}
+
+.atona-feedback button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 28px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink-500, #5b6b64);
+  cursor: pointer;
+}
+
+.atona-feedback button:hover {
+  background: var(--green-50, #eef6f1);
+  color: var(--green-800, #0e4d3b);
+}
+
+.atona-feedback-done {
+  margin: 6px 0 0;
+  font-size: 0.8rem;
+  color: var(--ink-500, #5b6b64);
+}

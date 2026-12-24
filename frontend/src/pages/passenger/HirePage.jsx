@@ -112,8 +112,15 @@ function HireStatus({ hire, ticket }) {
 export default function HirePage() {
   const user = getStoredUser()
   const [options, setOptions] = useState(null)
-  const [hours, setHours] = useState(3)
-  const [when, setWhen] = useState('')
+  // Atọ́nà's "Book 3 hours" button can pre-fill ?hours=3&start=2026-12-26T10:00.
+  const [hours, setHours] = useState(() => {
+    const asked = Number(new URLSearchParams(window.location.search).get('hours'))
+    return [1, 2, 3, 4, 6, 10].includes(asked) ? asked : 3
+  })
+  const [when, setWhen] = useState(() => {
+    const asked = new URLSearchParams(window.location.search).get('start') || ''
+    return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(asked) ? asked : ''
+  })
   const [address, setAddress] = useState('')
   const [pin, setPin] = useState(null)
   const [passengers, setPassengers] = useState(1)

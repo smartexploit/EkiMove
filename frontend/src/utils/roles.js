@@ -7,6 +7,7 @@ export const ADMIN_PAGES = {
   '/admin/dispatch': ['dispatch'],
   '/admin/loads': ['dispatch', 'finance'],
   '/admin/support': ['support'],
+  '/admin/atona': ['support'],
   '/admin/people': ['support', 'drivers'],
   '/admin/payments': ['finance'],
   '/admin/earnings': ['finance'],

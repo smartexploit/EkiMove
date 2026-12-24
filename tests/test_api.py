@@ -10563,3 +10563,144 @@ def test_an_unpaid_hire_is_cancelled_after_the_payment_window_and_admin_can_assi
     assert mine["status"] == "expired"
     with session_for(client) as db:
         assert db.get(TravelDeparture, dep_id).status == "cancelled"
+
+
+# ---------------------------------------------------------------------------
+# Atọ́nà: live facts, bookings, payment checks, support hand-off, buttons,
+# drivers, and what people ask
+# ---------------------------------------------------------------------------
+
+def _atona_ctx(db, phone):
+    from app.atona import ToolContext
+
+    return ToolContext(db, db.scalar(select(User).where(User.phone == phone)))
+
+
+def test_atona_live_facts_follow_the_admin_settings(client):
+    from app import atona_tools
+
+    admin = login(client, *ADMIN_LOGIN)
+    area_id, _places, _manual = _calc_area(client)
+    formula = client.get(f"/api/v1/admin/fare-calculator?service_area_id={area_id}", headers=admin).json()["formula"]
+    for vehicle in formula["vehicles"]:
+        if vehicle["vehicle_type"] == "motorcycle":
+            vehicle["enabled"] = False
+    assert client.put("/api/v1/admin/fare-calculator/formula", json=formula, headers=admin).status_code == 200
+    atona_tools.clear_facts_cache()
+    with session_for(client) as db:
+        facts = atona_tools.live_facts(db)
+    assert "Not offered right now (never suggest them): motorcycle." in facts
+    assert "Town rides (book a ride): car." in facts
+    assert "Car by the hour" in facts and "Cash is not accepted" in facts
+    assert "Ekiti to any state" in facts
+
+
+def test_atona_sees_bookings_checks_payments_and_cancel_terms(client):
+    from app import atona_tools
+    from app.models import BankDeposit
+
+    headers = {"Authorization": f"Bearer {login_as_passenger(client)}"}
+    created = client.post("/api/v1/ride-requests", json=ride_payload(), headers=headers)
+    assert created.status_code == 201, created.text
+    request_id = created.json()["id"]
+    with session_for(client) as db:
+        passenger = db.scalar(select(User).where(User.phone == "08000000001"))
+        db.add(BankDeposit(provider="paystack", reference="DEP-ATONA-1", amount=Decimal("1800.00"),
+                           user_id=passenger.id, status="unmatched"))
+        db.commit()
+        ctx = _atona_ctx(db, "08000000001")
+        bookings = atona_tools.tool_get_my_bookings(ctx)
+        assert bookings["rides_packages_and_loads"][0]["booking"] == f"R{request_id}"
+        assert bookings["rides_packages_and_loads"][0]["payment"] == "pay after a driver is assigned"
+        assert ctx.actions == [{"label": "Open My rides", "to": "/my-rides"}]
+
+        payment = atona_tools.tool_check_my_payment(ctx, booking=f"R{request_id}")
+        assert payment["booking"]["payment_status"] == "can't pay yet: no driver assigned"
+        assert payment["money_received_not_yet_matched"][0]["amount"] == "₦1,800"
+
+        eta = atona_tools.tool_get_driver_eta(ctx)
+        assert eta["status"] == "no_driver_yet"
+        terms = atona_tools.tool_cancellation_terms(ctx)
+        assert terms["booking"] == f"R{request_id}" and terms["can_cancel"] is True
+
+
+def test_atona_opens_one_support_chat_with_the_summary(client):
+    from app import atona_tools
+    from app.models import SupportThread
+
+    login_as_passenger(client)
+    with session_for(client) as db:
+        ctx = _atona_ctx(db, "08000000001")
+        opened = atona_tools.tool_contact_support(ctx, summary="Paid 1,800 by transfer but my ride still shows unpaid.")
+        assert opened["status"] == "ok"
+        thread = db.get(SupportThread, opened["thread_id"])
+        assert thread.subject.startswith("From Atọ́nà: Paid 1,800")
+        assert ctx.actions == [{"label": "Open the support chat", "to": f"/support?thread={thread.id}"}]
+        again = atona_tools.tool_contact_support(_atona_ctx(db, "08000000001"), summary="Still waiting on my payment.")
+        assert again["status"] == "already_open" and again["thread_id"] == thread.id
+        guest = atona_tools.tool_contact_support(_atona_ctx(db, "no-such-phone"), summary="Help me please now")
+        assert guest["status"] == "sign_in_required"
+
+
+def test_atona_buttons_prefill_car_by_the_hour_and_stay_inside_the_app(client):
+    from app import atona_tools
+
+    with session_for(client) as db:
+        ctx = _atona_ctx(db, "08000000001")
+        atona_tools.tool_suggest_button(ctx, page="car_by_the_hour", hours=3, start="2026-12-26T10:00")
+        assert ctx.actions == [{"label": "Book 3 hours with a driver", "to": "/hire?hours=3&start=2026-12-26T10:00"}]
+        assert atona_tools.tool_suggest_button(ctx, page="https://evil.example")["status"] == "invalid"
+        atona_tools.add_action(ctx, "Bad", "//evil.example")
+        assert len(ctx.actions) == 1
+
+
+def test_atona_driver_check_explains_missing_offers(client):
+    from app import atona_tools
+
+    login(client, *DRIVER_LOGIN)
+    with session_for(client) as db:
+        result = atona_tools.tool_driver_check(_atona_ctx(db, DRIVER_LOGIN[0]))
+        assert result["status"] == "ok"
+        assert any("offline" in p for p in result["things_stopping_offers"]) or result["online"]
+        assert atona_tools.tool_driver_check(_atona_ctx(db, "08000000001"))["status"] == "not_a_driver"
+
+
+def test_atona_chat_returns_buttons_and_can_be_rated_and_reviewed(client, monkeypatch):
+    from types import SimpleNamespace
+    import app.atona as atona_module
+
+    monkeypatch.setattr(settings, "atona_enabled", True)
+    monkeypatch.setattr(settings, "groq_api_key", "test-key")
+    calls = {"n": 0}
+
+    class FakeCompletions:
+        def create(self, **kwargs):
+            calls["n"] += 1
+            assert "Right now EkiMove offers" in kwargs["messages"][0]["content"]
+            if calls["n"] == 1:
+                call = SimpleNamespace(id="c1", function=SimpleNamespace(
+                    name="report_missing_info", arguments='{"topic": "airport transfers"}'))
+                call2 = SimpleNamespace(id="c2", function=SimpleNamespace(
+                    name="suggest_button", arguments='{"page": "support"}'))
+                return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content="", tool_calls=[call, call2]))])
+            return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(
+                content="I don't have airport details yet. The team can help.", tool_calls=None))])
+
+    monkeypatch.setattr(atona_module, "Groq", lambda **kwargs: SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions())))
+    headers = {"Authorization": f"Bearer {login_as_passenger(client)}"}
+    response = client.post("/api/v1/atona/chat", headers=headers, json={"message": "Do you do airport runs?"})
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["actions"] == [{"label": "Chat with support", "to": "/support"}]
+    token = body["feedback_token"]
+    assert token and len(token) == 32
+
+    assert client.post("/api/v1/atona/feedback", json={"token": token, "helpful": False}).status_code == 200
+    assert client.post("/api/v1/atona/feedback", json={"token": "0" * 32, "helpful": True}).status_code == 404
+
+    admin = login(client, *ADMIN_LOGIN)
+    insights = client.get("/api/v1/admin/atona/insights?days=7", headers=admin).json()
+    assert insights["questions"] == 1 and insights["not_helpful"] == 1
+    assert insights["couldnt_answer"][0]["gap"] == "airport transfers"
+    assert insights["marked_unhelpful"][0]["question"] == "Do you do airport runs?"
+    assert client.get("/api/v1/admin/atona/insights", headers=headers).status_code == 403

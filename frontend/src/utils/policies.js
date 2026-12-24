@@ -78,6 +78,7 @@ export const POLICIES = [
         'Location: drivers share their phone’s location while they are online, so we can offer them nearby trips and show passengers their driver approaching. During a trip we keep the driver’s route (the trip’s GPS trail). Passengers’ phones do not share GPS location with EkiMove.',
         'Security records: when you sign in, we record the time, IP address and device type.',
         'Emergency contact: the name and number you choose to add.',
+        'Assistant chats: your questions to the Atọ́nà assistant, its replies and any thumbs up or down, so the EkiMove team can see what people need and improve its answers. These are deleted after 60 days.',
       ]],
       ['Why we use it', [
         'To run the service you ask for: bookings, matching drivers, payments, payouts, receipts and support (performance of a contract).',

@@ -496,6 +496,24 @@ class AppSetting(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
 
+class AtonaLog(Base):
+    """One question to Atọ́nà and its reply, kept 60 days so the team can see
+    what people ask, what it couldn't answer and which replies didn't help."""
+
+    __tablename__ = "atona_logs"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token: Mapped[str] = mapped_column(String(32), unique=True)  # lets the asker rate the reply
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    role: Mapped[str] = mapped_column(String(16), default="guest", nullable=False)
+    question: Mapped[str] = mapped_column(Text)
+    reply: Mapped[str] = mapped_column(Text)
+    tools: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    gap: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    helpful: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
 class SupportThread(Base):
     """A conversation between a user and EkiMove support."""
 

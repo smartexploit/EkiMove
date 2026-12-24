@@ -51,6 +51,7 @@ const AdminPaymentsPage = lazy(() => import('./pages/admin/AdminPaymentsPage.jsx
 const AdminOverviewPage = lazy(() => import('./pages/admin/AdminOverviewPage.jsx'))
 const AdminPeoplePage = lazy(() => import('./pages/admin/AdminPeoplePage.jsx'))
 const AdminSupportPage = lazy(() => import('./pages/admin/AdminSupportPage.jsx'))
+const AdminAtonaPage = lazy(() => import('./pages/admin/AdminAtonaPage.jsx'))
 const AdminLoadsPage = lazy(() => import('./pages/admin/AdminLoadsPage.jsx'))
 const AdminMapPage = lazy(() => import('./pages/admin/AdminMapPage.jsx'))
 const AdminEarningsPage = lazy(() => import('./pages/admin/AdminEarningsPage.jsx'))
@@ -110,6 +111,7 @@ export default function App() {
           <Route path="/admin/map" element={<AdminMapPage />} />
           <Route path="/admin/people" element={<AdminPeoplePage />} />
           <Route path="/admin/support" element={<AdminSupportPage />} />
+          <Route path="/admin/atona" element={<AdminAtonaPage />} />
           <Route path="/admin/loads" element={<AdminLoadsPage />} />
           <Route path="/admin/payments" element={<AdminPaymentsPage />} />
           <Route path="/admin/earnings" element={<AdminEarningsPage />} />

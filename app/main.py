@@ -1,5 +1,5 @@
 ﻿from app.admin_locations import router as admin_locations_router
-from app.atona import router as atona_router
+from app.atona import admin_router as atona_admin_router, router as atona_router
 import re
 from datetime import datetime, timezone
 from typing import Literal
@@ -1895,6 +1895,7 @@ from starlette.middleware.cors import CORSMiddleware as OuterCORSMiddleware
 # Keep `app` as FastAPI for tests and dependency overrides.
 # Render serves `application`, which wraps the complete app in CORS.
 app.include_router(atona_router)
+app.include_router(atona_admin_router)
 app.include_router(admin_locations_router)
 
 class SecurityHeaders:
