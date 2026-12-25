@@ -18,7 +18,7 @@ import {
   Rocket,
   Route,
   ShieldCheck,
-  Wallet, Hexagon, Bus, Sparkles,
+  Wallet, Hexagon, Bus, Sparkles, Megaphone,
 } from 'lucide-react'
 import Logo from '../components/brand/Logo.jsx'
 import useSupportUnread from '../hooks/useSupportUnread.js'
@@ -34,6 +34,7 @@ const NAV = [
   ['/admin/travel', 'Travel', Bus],
   ['/admin/support', 'Support', LifeBuoy],
   ['/admin/atona', 'Atọ́nà insights', Sparkles],
+  ['/admin/announcements', 'Announcements', Megaphone],
   ['/admin/people', 'People', Users],
   ['/admin/payments', 'Payments', Wallet],
   ['/admin/earnings', 'Earnings', Banknote],

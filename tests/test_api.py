@@ -6460,6 +6460,7 @@ def test_rider_can_book_a_dropped_pin(client, monkeypatch):
     far = {"latitude": 6.5244, "longitude": 3.3792, "label": "Lagos Island"}
     refused = client.post("/api/v1/point-fare-options", json={"origin": {"place_id": a}, "destination": {"point": far}})
     assert refused.status_code == 422 and "outside the area" in refused.json()["detail"]
+    assert "km from the nearest place we serve" in refused.json()["detail"]
     assert client.post("/api/v1/point-fare-options", json={"origin": {}, "destination": {"point": pin}}).status_code == 422
     assert client.post("/api/v1/point-fare-options", json={"origin": {"point": pin}, "destination": {"point": pin}}).status_code == 422
     # Booking: the server works out the price; the rider can't send one.
@@ -8392,7 +8393,7 @@ def test_automatic_service_area_follows_the_places(client, monkeypatch):
     assert saved.status_code == 200, saved.text
     row = saved.json()
     assert row["mode"] == "auto" and row["auto_km"] == 1.0 and row["places_outside"] == []
-    assert len(row["corners"]) >= 8 and set(row["previews"]) == {"1.0", "2.0", "3.0", "5.0"}
+    assert len(row["corners"]) >= 8 and set(row["previews"]) == {"1.0", "2.0", "3.0", "5.0", "8.0", "10.0"}
     assert quote(7.625).status_code == 200 and quote(7.635).status_code == 422
     assert put({"auto_km": 2}).status_code == 200 and quote(7.635).status_code == 200
     # A new place further out is covered automatically, without saving again.
@@ -10704,3 +10705,35 @@ def test_atona_chat_returns_buttons_and_can_be_rated_and_reviewed(client, monkey
     assert insights["couldnt_answer"][0]["gap"] == "airport transfers"
     assert insights["marked_unhelpful"][0]["question"] == "Do you do airport runs?"
     assert client.get("/api/v1/admin/atona/insights", headers=headers).status_code == 403
+
+
+def test_super_admin_can_announce_to_everyone_or_one_group(client, quiet_messaging_and_push):
+    pushed = quiet_messaging_and_push
+    passenger = login(client, "08000000001", "Passenger-Test-Password-1!")
+    subscribe(client, passenger, "https://fcm.googleapis.com/fcm/send/passenger-phone")
+    driver = login(client, *DRIVER_LOGIN)
+    subscribe(client, driver, "https://fcm.googleapis.com/fcm/send/driver-phone")
+    admin = login(client, *ADMIN_LOGIN)
+
+    reach = client.get("/api/v1/admin/announcements/reach", headers=admin).json()
+    assert reach["audiences"]["everyone"]["with_notifications"] == 2
+    assert reach["audiences"]["drivers"]["with_notifications"] == 1
+    assert reach["audiences"]["everyone"]["accounts"] >= 2
+
+    message = {"audience": "passengers", "title": "Merry Christmas from EkiMove",
+               "body": "Thank you for moving with us this year. Travel safe!", "url": "/hire"}
+    assert client.post("/api/v1/admin/announcements", json=message, headers=passenger).status_code == 403
+    sent = client.post("/api/v1/admin/announcements", json=message, headers=admin)
+    assert sent.status_code == 200, sent.text
+    assert sent.json() == {"audience": "passengers", "people": 1, "phones": 1}
+    announced = [p for p in pushed if json.loads(p["payload"]).get("tag") == "announcement"]
+    assert [p["endpoint"].rsplit("/", 1)[1] for p in announced] == ["passenger-phone"]
+    assert json.loads(announced[0]["payload"])["url"] == "/hire"
+
+    everyone = client.post("/api/v1/admin/announcements", json={**message, "audience": "everyone"}, headers=admin)
+    assert everyone.json()["people"] == 2
+    bad_link = client.post("/api/v1/admin/announcements", json={**message, "url": "//evil.example"}, headers=admin)
+    assert bad_link.status_code == 422
+    with session_for(client) as db:
+        assert db.scalar(select(func.count()).select_from(AuditLog)
+                         .where(AuditLog.action == "announcement_sent")) == 2

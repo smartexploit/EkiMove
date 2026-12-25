@@ -113,7 +113,11 @@ def resolve_stop(db: Session, stop: Stop, which: str) -> dict:
                 "zone_id": place.zone_id}
     point = stop.point
     served = _served_places(db)
-    outside = HTTPException(status_code=422, detail=f"That {which} pin is outside the area EkiMove serves for now.")
+    closest = min((_km(point.latitude, point.longitude, p.latitude, p.longitude) for p, _z in served), default=None)
+    away = f" It's about {closest:.1f} km from the nearest place we serve." if closest is not None else ""
+    outside = HTTPException(status_code=422, detail=(
+        f"That {which} pin is outside the area EkiMove serves for now.{away} If you're in town, check the pin "
+        "is where you are, or type your street instead."))
     area, drawn = service_boundary.area_for_point(db, point.latitude, point.longitude)
     if area is not None:
         # Inside a drawn service area: the trip belongs to its nearest place's zone.

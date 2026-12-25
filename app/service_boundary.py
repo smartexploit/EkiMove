@@ -27,7 +27,7 @@ router = APIRouter(prefix="/api/v1/admin/service-areas", tags=["service areas"])
 
 MAX_CORNERS = 300
 MIN_AREA_KM2 = 0.05
-AUTO_KM_CHOICES = (1.0, 2.0, 3.0, 5.0)
+AUTO_KM_CHOICES = (1.0, 2.0, 3.0, 5.0, 8.0, 10.0)
 CIRCLE_POINTS = 24
 
 

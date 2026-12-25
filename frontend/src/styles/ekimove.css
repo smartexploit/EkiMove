@@ -5278,7 +5278,7 @@ a.chip {
 .sa-now { margin: 0; padding: 12px 14px; border-radius: 12px; background: var(--green-200, #dcebe3); color: #0a3a2c; }
 .sa-preview { height: 340px; }
 .sa-choices { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
-@media (min-width: 760px) { .sa-choices { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+@media (min-width: 760px) { .sa-choices { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .sa-choice { position: relative; display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border-radius: 14px;
   border: 2px solid var(--line); background: #fff; cursor: pointer; }
 .sa-choice input { position: absolute; opacity: 0; pointer-events: none; }

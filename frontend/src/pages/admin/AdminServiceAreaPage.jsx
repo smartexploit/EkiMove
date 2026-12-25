@@ -21,6 +21,8 @@ const CHOICES = [
   [2, 'Nearby', 'Recommended: covers the streets around town'],
   [3, 'Wider', 'Reaches the edges of town'],
   [5, 'Far', 'Includes nearby villages and junctions'],
+  [8, 'Whole town', 'All of Ado-Ekiti and the roads out of it'],
+  [10, 'Widest', 'Ado-Ekiti plus towns close by'],
 ]
 const cornerIcon = (n) => L.divIcon({ className: '', html: `<span class="sa-corner">${n}</span>`, iconSize: [26, 26], iconAnchor: [13, 13] })
 const placeIcon = L.divIcon({ className: '', html: '<span class="sa-place"></span>', iconSize: [12, 12], iconAnchor: [6, 6] })
