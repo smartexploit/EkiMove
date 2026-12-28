@@ -1,6 +1,9 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { ArrowRight, RotateCcw, Send, Sparkles, ThumbsDown, ThumbsUp, X } from 'lucide-react'
+import {
+  ArrowRight, BellRing, Bus, Car, Clock, Headset, HelpCircle, MapPin, Route, RotateCcw, Send, Sparkles, ThumbsDown,
+  ThumbsUp, Wallet, X,
+} from 'lucide-react'
 import { LogoMark } from './brand/Logo.jsx'
 import FormattedText from './atona/FormattedText.jsx'
 import useAtonaStatus from '../hooks/useAtonaStatus.js'
@@ -36,12 +39,20 @@ function welcomeFor({ signedIn, role, name }) {
 
 function suggestionsFor({ signedIn, role }) {
   if (!signedIn) {
-    return ['How does EkiMove work?', 'Hire a car by the hour', 'Trips to Lagos or Ibadan?', 'How can I drive with EkiMove?']
+    return [[HelpCircle, 'How does EkiMove work?'], [Clock, 'Hire a car by the hour'],
+      [Bus, 'Trips to Lagos or Ibadan?'], [Car, 'How can I drive with EkiMove?']]
   }
   if (role === 'driver') {
-    return ["Why am I not getting rides?", 'My earnings and payouts', 'Show my trips']
+    return [[BellRing, 'Why am I not getting rides?'], [Wallet, 'My earnings and payouts'], [Route, 'Show my trips']]
   }
-  return ["Where's my driver?", 'I paid but it says unpaid', 'Hire a car for 3 hours', 'Talk to a person']
+  return [[MapPin, "Where's my driver?"], [Wallet, 'I paid but it says unpaid'],
+    [Clock, 'Hire a car for 3 hours'], [Headset, 'Talk to a person']]
+}
+
+function introFor({ signedIn, role }) {
+  if (!signedIn) return 'Ask me about fares, places we cover, payments or driving with us, in English or Pidgin.'
+  if (role === 'driver') return 'I can check why offers aren’t coming, your earnings and payouts, or your trips.'
+  return 'I can check a fare, find your driver, sort out a payment or get the team to help. Wetin you need?'
 }
 
 function Feedback({ token }) {
@@ -315,11 +326,11 @@ export default function AtonaFloatingAssistant({ onApplyBooking }) {
         >
           <header className="atona-header">
             <span className="atona-avatar" aria-hidden="true">
-              <LogoMark size={26} reversed />
+              <LogoMark size={26} />
             </span>
             <div className="atona-header-text">
               <strong>Atọ́nà</strong>
-              <span>Your EkiMove guide</span>
+              <span><i className="atona-online" aria-hidden="true" /> Online · your EkiMove guide</span>
             </div>
             {messages.length > 0 && (
               <button
@@ -341,22 +352,35 @@ export default function AtonaFloatingAssistant({ onApplyBooking }) {
           </header>
 
           <div className="atona-messages" ref={messagesRef} aria-live="polite" aria-relevant="additions">
-            <div className="atona-message atona-message-assistant">
-              <FormattedText text={welcomeFor(viewer)} />
-            </div>
-
-            {messages.length === 0 && (
-              <div className="atona-chips" role="group" aria-label="Suggested questions">
-                {suggestionsFor(viewer).map((suggestion) => (
-                  <button key={suggestion} type="button" className="atona-chip" onClick={() => send(suggestion)}>
-                    {suggestion}
-                  </button>
-                ))}
+            {messages.length === 0 ? (
+              <div className="atona-welcome">
+                <span className="atona-welcome-mark" aria-hidden="true"><LogoMark size={40} /></span>
+                <h2>{viewer.name ? `Hi ${viewer.name},` : 'Hi there,'}<br />how can I help?</h2>
+                <p>{introFor(viewer)}</p>
+                <div className="atona-cards" role="group" aria-label="Suggested questions">
+                  {suggestionsFor(viewer).map(([Icon, suggestion]) => (
+                    <button key={suggestion} type="button" className="atona-card" onClick={() => send(suggestion)}>
+                      <Icon size={18} aria-hidden="true" />
+                      <span>{suggestion}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="atona-row">
+                <span className="atona-bubble-avatar" aria-hidden="true"><LogoMark size={16} /></span>
+                <div className="atona-message atona-message-assistant">
+                  <FormattedText text={welcomeFor(viewer)} />
+                </div>
               </div>
             )}
 
             {messages.map((item, index) => (
-              <div key={index} className={`atona-message atona-message-${item.role}`}>
+              <div key={index} className={`atona-row atona-row-${item.role}`}>
+              {item.role === 'assistant' && (
+                <span className="atona-bubble-avatar" aria-hidden="true"><LogoMark size={16} /></span>
+              )}
+              <div className={`atona-message atona-message-${item.role}`}>
                 {item.role === 'assistant' ? <FormattedText text={item.text} /> : <p>{item.text}</p>}
                 {item.draft && <TripCard draft={item.draft} onUse={applyDraft} />}
                 {item.actions?.length > 0 && (
@@ -380,6 +404,7 @@ export default function AtonaFloatingAssistant({ onApplyBooking }) {
                     </Link>
                   </div>
                 )}
+              </div>
               </div>
             ))}
 
@@ -412,7 +437,7 @@ export default function AtonaFloatingAssistant({ onApplyBooking }) {
               value={input}
               onChange={(event) => setInput(event.target.value)}
               onKeyDown={onKeyDown}
-              placeholder="Ask about a fare, your ride, or anything EkiMove…"
+              placeholder="Message Atọ́nà…"
               rows={1}
               maxLength={1000}
               disabled={busy}
