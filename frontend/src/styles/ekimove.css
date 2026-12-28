@@ -5720,7 +5720,7 @@ a.chip {
 .hx-hero-shade {
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, rgba(6, 24, 18, 0.55) 0%, rgba(6, 24, 18, 0.35) 35%, rgba(6, 24, 18, 0.88) 78%, #08231b 100%);
+  background: linear-gradient(180deg, rgba(6, 24, 18, 0.72) 0%, rgba(6, 24, 18, 0.3) 30%, rgba(6, 24, 18, 0.88) 78%, #08231b 100%);
 }
 .hx-hero-inner { position: relative; display: flex; flex-direction: column; gap: 18px; padding-top: 120px; }
 .hx-pill {
@@ -5839,3 +5839,16 @@ a.chip {
 .hx-drive h2 { margin: 0; font-size: clamp(30px, 5vw, 44px); font-weight: 800; }
 .hx-drive p { margin: 8px 0 0; font-size: 18px; color: rgba(255, 255, 255, 0.88); }
 .hx-drive .btn { background: var(--white); color: var(--laterite-700); }
+
+/* Home page header: sits over the photo, with a quiet menu button, and the
+   page edges stay green when an iPhone scrolls past the top. */
+html:has(.hx), body:has(.hx) { background: #0b2a21; }
+.hx .site-header-dark { position: absolute; top: 0; left: 0; right: 0; background: transparent; box-shadow: none; }
+.site-header-dark .menu-toggle {
+  background: rgba(255, 255, 255, 0.14);
+  color: var(--white);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  backdrop-filter: blur(6px);
+}
+.hx .hx-hero { padding-top: 0; }
+.hx .hx-hero-inner { padding-top: 190px; }

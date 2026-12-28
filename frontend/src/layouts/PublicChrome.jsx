@@ -94,7 +94,7 @@ export function PublicFooter() {
 
           <nav className="footer-col" aria-label="Ride">
             <h2 className="footer-heading">Ride</h2>
-            <a href="/#plan">Book a ride</a>
+            <a href="/book-ride">Book a ride</a>
             <a href="/#how-it-works">How it works</a>
             <a href="/#safety">Safety</a>
           </nav>
@@ -111,7 +111,7 @@ export function PublicFooter() {
           <nav className="footer-col" aria-label="Company">
             <h2 className="footer-heading">Company</h2>
             <Link to="/driver/apply">Drive with EkiMove</Link>
-            <a href="/#about">About EkiMove</a>
+            <a href="/faq">About EkiMove</a>
             <Link to="/login">Sign in</Link>
           </nav>
 

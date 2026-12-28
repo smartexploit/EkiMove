@@ -37,7 +37,7 @@ function Services() {
   const rules = useBookingRules()
   const off = Array.isArray(rules.vehicles_off) ? rules.vehicles_off : ['motorcycle']
   return (
-    <nav className="hx-tiles" aria-label="What you can book">
+    <nav className="hx-tiles" id="rides" aria-label="What you can book">
       {SERVICES.filter(([, kind]) => !off.includes(kind)).map(([to, kind, title, text]) => (
         <Link key={to} to={to} className="hx-tile">
           <span className="hx-tile-icon"><ServiceIcon kind={kind} /></span>
@@ -88,7 +88,7 @@ export default function HomePage() {
 
       <main id="main">
         {FEATURES.map(([image, title, text, to, cta], n) => (
-          <section key={image} className={`hx-feature${n % 2 ? ' hx-feature-alt' : ''}`}>
+          <section key={image} id={n === 0 ? 'how-it-works' : undefined} className={`hx-feature${n % 2 ? ' hx-feature-alt' : ''}`}>
             <div className="container hx-feature-inner">
               <div className="hx-feature-copy">
                 <h2>{title}</h2>
@@ -102,7 +102,7 @@ export default function HomePage() {
           </section>
         ))}
 
-        <section className="hx-trust">
+        <section className="hx-trust" id="safety">
           <div className="container hx-trust-grid">
             <div><BadgeCheck size={28} aria-hidden="true" /><h3>Verified drivers</h3><p>Every driver and car is checked before their first trip.</p></div>
             <div><Siren size={28} aria-hidden="true" /><h3>SOS on every trip</h3><p>One tap alerts the EkiMove team straight away.</p></div>
@@ -114,7 +114,7 @@ export default function HomePage() {
           <InstallAppCard />
         </div>
 
-        <section className="hx-drive">
+        <section className="hx-drive" id="drive">
           <div className="container hx-drive-inner">
             <div>
               <h2>Drive with EkiMove.</h2>
