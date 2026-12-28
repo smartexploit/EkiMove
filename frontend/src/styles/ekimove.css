@@ -5852,3 +5852,26 @@ html:has(.hx), body:has(.hx) { background: #0b2a21; }
 }
 .hx .hx-hero { padding-top: 0; }
 .hx .hx-hero-inner { padding-top: 190px; }
+
+/* New version ready */
+.update-bar {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  top: calc(12px + env(safe-area-inset-top));
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 560px;
+  margin: 0 auto;
+  padding: 10px 12px 10px 16px;
+  border-radius: 14px;
+  background: var(--green-800);
+  color: var(--white);
+  font-weight: 700;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.25);
+}
+.update-bar span { flex: 1; font-size: 15px; }
+.update-bar .btn { background: var(--gold-500); color: var(--ink); }
+.update-bar-later { border: 0; background: transparent; color: rgba(255, 255, 255, 0.8); font-weight: 700; cursor: pointer; }

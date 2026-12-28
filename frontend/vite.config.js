@@ -66,7 +66,7 @@ export default defineConfig(({ mode }) => ({
         name: 'EkiMove',
         short_name: 'EkiMove',
         description:
-          'Book motorcycle and car rides around Ekiti. Fares shown before you book, verified drivers, cashless payment.',
+          'Book car rides, car hire by the hour, travel and moving in Ekiti. Fares shown before you book, verified drivers, cashless payment.',
         lang: 'en-NG',
         start_url: '/',
         scope: '/',
