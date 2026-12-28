@@ -153,8 +153,7 @@ export default function SendPackagePage() {
             {areas.length > 1 && (
               <label className="field">
                 <span className="field-label">Service area</span>
-                <Select value={form.service_area_id} onChange={field('service_area_id')} required>
-                  <option value="">Choose service area</option>
+                <Select value={form.service_area_id || trip.effectiveAreaId} onChange={field('service_area_id')} required>
                   {areas.map((area) => <option key={area.id} value={String(area.id)}>{area.name}</option>)}
                 </Select>
               </label>

@@ -19,17 +19,17 @@ import { PublicFooter, PublicHeader } from '../../layouts/PublicChrome.jsx'
 const SERVICES = [
   ['/book-ride?vehicle=car', 'car', 'Ride', 'Around town'],
   ['/book-ride?vehicle=motorcycle', 'motorcycle', 'Okada', 'Quick trips'],
-  ['/hire', 'hire', 'By the hour', 'Any town in Ekiti'],
-  ['/travel', 'travel', 'Travel', 'Seats to other cities'],
+  ['/hire', 'hire', 'Hourly', 'Any town'],
+  ['/travel', 'travel', 'Travel', 'Other cities'],
   ['/move-a-load', 'dyna', 'Move', 'Vans and trucks'],
-  ['/send-package', 'package', 'Send', 'Same-day packages'],
+  ['/send-package', 'package', 'Send', 'Packages'],
 ]
 
 function ServiceIcon({ kind }) {
-  if (kind === 'hire') return <Clock size={30} aria-hidden="true" />
-  if (kind === 'travel') return <Bus size={30} aria-hidden="true" />
-  if (kind === 'package') return <Package size={30} aria-hidden="true" />
-  return <VehicleIcon type={kind} size={34} />
+  if (kind === 'hire') return <Clock size={24} aria-hidden="true" />
+  if (kind === 'travel') return <Bus size={24} aria-hidden="true" />
+  if (kind === 'package') return <Package size={24} aria-hidden="true" />
+  return <VehicleIcon type={kind} size={28} />
 }
 
 /** The services, hiding any vehicle switched off in the fare calculator. */

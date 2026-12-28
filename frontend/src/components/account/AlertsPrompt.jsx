@@ -46,44 +46,37 @@ export default function AlertsPrompt({ role }) {
     }
     setState('hidden')
   }
-  const who = role === 'driver' ? 'passengers' : 'your driver'
+  const who = role === 'driver' ? 'passengers and trip offers' : 'your driver'
+  const turnOn = async () => {
+    setBusy(true)
+    setError('')
+    try {
+      await turnOnNotifications()
+      setState('hidden')
+    } catch (err) {
+      setError(err.message || 'Could not turn notifications on.')
+      if (Notification.permission === 'denied') setState('blocked')
+    } finally {
+      setBusy(false)
+    }
+  }
 
   return (
-    <section className="alerts-prompt" aria-labelledby="alerts-prompt-title">
-      <span className="alerts-prompt-icon" aria-hidden="true"><BellRing size={20} /></span>
-      <div className="alerts-prompt-body">
-        <h2 id="alerts-prompt-title">Hear calls and messages when EkiMove is closed</h2>
-        {state === 'off' && (
-          <p>Turn on notifications so your phone rings when {who} call{role === 'driver' ? '' : 's'} and buzzes for new
-            messages{role === 'driver' ? ' and trip offers' : ''}.</p>
-        )}
-        {state === 'blocked' && (
-          <p>Notifications are blocked for EkiMove. Open your browser or phone settings, allow notifications for
-            ekimove.com.ng, then come back.</p>
-        )}
-        {state === 'home-screen' && (
-          <p>On iPhone, tap <strong>Share</strong> → <strong>Add to Home Screen</strong>, open EkiMove from your Home
-            Screen, then turn notifications on.</p>
-        )}
-        {error && <p className="alerts-prompt-error" role="alert">{error}</p>}
-        {state === 'off' && (
-          <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={async () => {
-            setBusy(true)
-            setError('')
-            try {
-              await turnOnNotifications()
-              setState('hidden')
-            } catch (err) {
-              setError(err.message || 'Could not turn notifications on.')
-              if (Notification.permission === 'denied') setState('blocked')
-            } finally {
-              setBusy(false)
-            }
-          }}>{busy ? 'Turning on…' : 'Turn on notifications'}</button>
-        )}
-      </div>
-      <button type="button" className="icon-btn alerts-prompt-close" aria-label="Not now" onClick={hide}>
-        <X size={18} />
+    <section className="alerts-prompt" aria-label="Phone notifications">
+      <BellRing className="alerts-prompt-icon" size={18} aria-hidden="true" />
+      <p className="alerts-prompt-text">
+        {state === 'off' && <>Hear {who} even when EkiMove is closed.</>}
+        {state === 'blocked' && <>Notifications are blocked. Allow them for ekimove.com.ng in your phone settings.</>}
+        {state === 'home-screen' && <>To get notifications on iPhone: <strong>Share</strong> → <strong>Add to Home Screen</strong>, then open EkiMove from there.</>}
+        {error && <span className="alerts-prompt-error" role="alert"> {error}</span>}
+      </p>
+      {state === 'off' && (
+        <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={turnOn}>
+          {busy ? 'Turning on…' : 'Turn on'}
+        </button>
+      )}
+      <button type="button" className="alerts-prompt-close" aria-label="Not now" onClick={hide}>
+        <X size={16} />
       </button>
     </section>
   )

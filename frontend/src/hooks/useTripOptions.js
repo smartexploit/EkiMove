@@ -34,11 +34,13 @@ export default function useTripOptions({
     }
   }, [])
 
-  // With a single live service area (the pilot), use it without asking.
+  // Start in Ado-Ekiti (or the first live area) without asking; people can
+  // still switch, and picking a place or "where I am" moves to its area.
+  const defaultArea = areasResult.items.find((area) => /ado/i.test(area.name)) || areasResult.items[0]
   const effectiveAreaId = areaId
     ? String(areaId)
-    : areasResult.items.length === 1
-      ? String(areasResult.items[0].id)
+    : defaultArea
+      ? String(defaultArea.id)
       : ''
   const placesKey = effectiveAreaId
 

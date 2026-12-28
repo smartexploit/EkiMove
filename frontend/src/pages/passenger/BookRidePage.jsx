@@ -419,11 +419,10 @@ export default function BookRidePage() {
                 <span className="field-label">Service area</span>
                 <Select
                   name="service_area_id"
-                  value={form.service_area_id}
+                  value={form.service_area_id || areaId}
                   onChange={updateField}
                   required
                 >
-                  <option value="">Choose service area</option>
                   {areas.map((area) => (
                     <option key={area.id} value={String(area.id)}>
                       {area.name}
