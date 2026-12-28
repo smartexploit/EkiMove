@@ -18,9 +18,9 @@ export default function CallButton({ rideId, other, name }) {
 
   if (!enabled) return null
   return (
-    <button type="button" className="btn btn-call" disabled={busy}
+    <button type="button" className="btn btn-call" disabled={busy} aria-label={`Call ${other}`}
       onClick={() => startCall(rideId, { role: other, name: name || (other === 'driver' ? 'Your driver' : 'Your passenger') })}>
-      <Phone size={18} aria-hidden="true" /> Call {other}
+      <Phone size={18} aria-hidden="true" /> Call
     </button>
   )
 }

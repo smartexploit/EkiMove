@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Bus, RefreshCw, Route } from 'lucide-react'
+import { Bus, Route } from 'lucide-react'
 import AppShell from '../../layouts/AppShell.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import StatusBadge from '../../components/ui/StatusBadge.jsx'
 import SOSButton from '../../components/SOSButton.jsx'
-import ProfileStrip from '../../components/ProfileStrip.jsx'
 import { TRIPS_CHANGED_EVENT } from '../../services/dispatchService.js'
 import RateTrip from '../../components/trips/RateTrip.jsx'
 import TripChat from '../../components/trips/TripChat.jsx'
@@ -231,7 +230,6 @@ function CurrentTrip({ ride, busy, onAdvance, onChanged }) {
 export default function DriverTripsPage() {
   const [rides, setRides] = useState([])
   const [loading, setLoading] = useState(true)
-  const [refreshing, setRefreshing] = useState(false)
   const [busyRide, setBusyRide] = useState(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -253,10 +251,7 @@ export default function DriverTripsPage() {
       } catch (err) {
         if (!cancelled) setError(err.message || 'Unable to load your assigned trips.')
       } finally {
-        if (!cancelled) {
-          setLoading(false)
-          setRefreshing(false)
-        }
+        if (!cancelled) setLoading(false)
       }
     }
 
@@ -273,7 +268,6 @@ export default function DriverTripsPage() {
   }, [refreshKey, beforePickup])
 
   function refresh() {
-    setRefreshing(true)
     setRefreshKey((value) => value + 1)
   }
 
@@ -308,14 +302,8 @@ export default function DriverTripsPage() {
     <AppShell
       title="My trips"
       description="New assignments appear here automatically."
-      actions={
-        <button type="button" className="btn btn-sm" onClick={refresh} disabled={refreshing}>
-          <RefreshCw size={16} aria-hidden="true" /> {refreshing ? 'Refreshing…' : 'Refresh'}
-        </button>
-      }
     >
       <div className="stack">
-        <ProfileStrip />
         <BusTripsCard />
         <Alert tone="error">{error}</Alert>
         <Alert tone="success">{notice}</Alert>

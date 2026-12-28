@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Landmark, PiggyBank, RefreshCw } from 'lucide-react'
+import { Landmark, PiggyBank } from 'lucide-react'
 import AppShell from '../../layouts/AppShell.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import StatusBadge from '../../components/ui/StatusBadge.jsx'
@@ -189,11 +189,6 @@ export default function DriverEarningsPage() {
     <AppShell
       title="Earnings"
       description="What you've earned, what EkiMove keeps, and when you get paid."
-      actions={
-        <button type="button" className="btn btn-sm" onClick={refresh}>
-          <RefreshCw size={16} aria-hidden="true" /> Refresh
-        </button>
-      }
     >
       <Alert tone="error">{error}</Alert>
 

@@ -47,7 +47,7 @@ export default function AlertsPrompt({ role }) {
     }
     setState('hidden')
   }
-  const who = role === 'driver' ? 'passengers and trip offers' : 'your driver'
+  const who = role === 'driver' ? 'trip offers' : 'your driver'
   const turnOn = async () => {
     setBusy(true)
     setError('')

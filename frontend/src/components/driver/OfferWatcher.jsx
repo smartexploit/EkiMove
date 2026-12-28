@@ -239,7 +239,7 @@ export default function OfferWatcher() {
       )}
       {online && location === 'off' && (
         <p className="location-note">
-          <MapPin size={16} aria-hidden="true" /> Turn on location for EkiMove to get trips near you first.
+          <MapPin size={16} aria-hidden="true" /> Turn on location to get trips near you first.
         </p>
       )}
       {online && location === 'on' && (

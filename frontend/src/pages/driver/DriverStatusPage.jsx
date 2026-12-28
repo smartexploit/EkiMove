@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { BadgeCheck, Ban, Clock3, XCircle } from 'lucide-react'
 import AppShell from '../../layouts/AppShell.jsx'
-import ProfileStrip from '../../components/ProfileStrip.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import StatusBadge from '../../components/ui/StatusBadge.jsx'
 import VehicleIcon from '../../components/ui/VehicleIcon.jsx'
@@ -111,11 +110,13 @@ export default function DriverStatusPage() {
     icon: Clock3,
     colors: ['var(--mist)', 'var(--ink-500)'],
   }
-  const StatusIcon = status.icon
+  const shown = application?.verification_status === 'approved' && canGoOnline
+    ? { ...status, detail: 'Your profile and vehicle are approved.' }
+    : status
+  const StatusIcon = shown.icon
 
   return (
     <AppShell title="My driver status" description="Your review, vehicles and availability.">
-      <div style={{ marginBottom: 16 }}><ProfileStrip /></div>
       {loading && (
         <div className="loading-block" role="status">
           <span className="spinner" aria-hidden="true" /> Loading your status…
@@ -177,21 +178,18 @@ export default function DriverStatusPage() {
             <Alert tone="error">{actionError}</Alert>
             <Alert tone="success">{actionMessage}</Alert>
 
-            <DriverOnboarding application={application}
-              onUpdate={(patch) => setApplication((current) => ({ ...current, ...patch }))} />
-
             <div className="status-hero">
               <span
                 className="status-hero-icon"
-                style={{ background: status.colors[0], color: status.colors[1] }}
+                style={{ background: shown.colors[0], color: shown.colors[1] }}
               >
                 <StatusIcon size={26} aria-hidden="true" />
               </span>
               <div className="stack stack-sm">
                 <div className="row" style={{ gap: 8 }}>
-                  <h2 className="card-title">{status.title}</h2>
+                  <h2 className="card-title">{shown.title}</h2>
                 </div>
-                <p className="muted">{status.detail}</p>
+                <p className="muted">{shown.detail}</p>
                 {['rejected', 'suspended'].includes(application.verification_status) && (
                   <SupportContacts className="stack stack-sm" linkClassName="contact-link text-link" />
                 )}
@@ -204,6 +202,9 @@ export default function DriverStatusPage() {
                 )}
               </div>
             </div>
+
+            <DriverOnboarding application={application}
+              onUpdate={(patch) => setApplication((current) => ({ ...current, ...patch }))} />
           </div>
 
           <section className="stack stack-sm" aria-labelledby="vehicles-title">

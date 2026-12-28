@@ -395,7 +395,7 @@ PAGES = {
     "support": ("Chat with support", "/support"),
     "policies": ("Read the policies", "/policies"),
     "drive_with_ekimove": ("Apply to drive", "/driver/apply"),
-    "driver_status": ("Open My status", "/driver"),
+    "driver_status": ("Open My status", "/driver/status"),
     "driver_earnings": ("Open Earnings", "/driver/earnings"),
 }
 
@@ -458,7 +458,7 @@ def tool_driver_check(ctx) -> dict:
     if driver.is_online and (fresh is None or datetime.now(timezone.utc) - fresh > timedelta(minutes=5)):
         problems.append("Their phone hasn't sent a location in the last 5 minutes. Keep EkiMove open with "
                         "location allowed; offers go to drivers near the pickup.")
-    add_action(ctx, "Open My status", "/driver")
+    add_action(ctx, "Open My status", "/driver/status")
     return {
         "status": "ok",
         "approval": driver.verification_status,

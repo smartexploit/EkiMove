@@ -57,8 +57,8 @@ export default function TripChat({ rideId, who, unread = 0, other = who === 'dri
 
   if (!open) {
     return (
-      <button type="button" className="btn" onClick={() => setOpen(true)}>
-        <MessageCircle size={18} aria-hidden="true" /> Message {other}
+      <button type="button" className="btn" aria-label={`Message ${other}`} onClick={() => setOpen(true)}>
+        <MessageCircle size={18} aria-hidden="true" /> Message
         {unread > 0 && <span className="nav-count" aria-label={`${unread} new`}>{unread}</span>}
       </button>
     )

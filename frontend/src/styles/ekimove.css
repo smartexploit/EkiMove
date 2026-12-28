@@ -3299,12 +3299,13 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 14px;
-  padding: 10px 14px;
+  margin-bottom: 10px;
+  padding: 8px 12px;
   border-radius: 12px;
   background: var(--gold-100);
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
+  line-height: 1.35;
 }
 
 .location-note.is-on {
