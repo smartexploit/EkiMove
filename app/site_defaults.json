@@ -2,17 +2,17 @@
   "site": {
     "name": "EkiMove",
     "tagline": "Move around Ekiti, the easy way.",
-    "description": "Book an okada (motorcycle) or car ride, send a package or move a load in Ado-Ekiti. Fixed fares shown before you book, verified drivers, cashless payment.",
+    "description": "Book a car ride, car hire by the hour, intercity seats, a move or a package in Ekiti. Fixed fares shown before you book, verified drivers, cashless payment.",
     "launch_status": "coming_soon"
   },
   "pages": {
     "home": {
-      "title": "EkiMove: Okada and car rides in Ado-Ekiti",
-      "description": "Book an okada (motorcycle) or car ride, send a package or move a load in Ado-Ekiti. Fixed fares before you book, verified drivers, cashless payment."
+      "title": "EkiMove: Car rides, car hire and moving in Ekiti",
+      "description": "Book a car ride, car hire by the hour, intercity seats, a move or a package in Ekiti. Fixed fares before you book, verified drivers, cashless payment."
     },
     "fares": {
-      "title": "EkiMove fares in Ado-Ekiti: okada and car prices",
-      "description": "See EkiMove's fixed okada and car fares between popular places in Ado-Ekiti, including EKSU and Iworoko. No haggling: the price is set before you book.",
+      "title": "EkiMove fares in Ado-Ekiti: car ride prices",
+      "description": "See EkiMove's fixed car fares between popular places in Ado-Ekiti, including EKSU and Iworoko. No haggling: the price is set before you book.",
       "heading": "Fares",
       "intro": "Every EkiMove trip has a fixed price for its route, shown before you book. No haggling and no surprise charges. These are the current fares for one passenger."
     },
@@ -24,7 +24,7 @@
     },
     "drive": {
       "title": "Drive with EkiMove: earn in Ado-Ekiti",
-      "description": "Apply to drive with EkiMove in Ado-Ekiti with your motorcycle, car, tricycle or van. Get verified, go online when you want, and get paid by bank transfer."
+      "description": "Apply to drive with EkiMove in Ado-Ekiti with your car, bus, van or truck. Get verified, go online when you want, and get paid by bank transfer."
     },
     "policies": {
       "title": "EkiMove policies: terms, privacy and safety",
@@ -34,17 +34,17 @@
   "areas": [
     {
       "slug": "ado-ekiti",
-      "title": "Okada and car rides in Ado-Ekiti | EkiMove",
-      "description": "Book a verified okada or car ride anywhere in Ado-Ekiti with EkiMove. See the fixed fare before you book and pay by bank transfer, no cash needed.",
+      "title": "Car rides in Ado-Ekiti | EkiMove",
+      "description": "Book a verified car ride in Ado-Ekiti with EkiMove. See the fixed fare before you book and pay by bank transfer, no cash needed.",
       "heading": "Rides in Ado-Ekiti",
-      "intro": "Get around Ado-Ekiti on a motorcycle (okada) or in a car, with the fare fixed before you book.",
+      "intro": "Get around Ado-Ekiti by car, with the fare fixed before you book.",
       "body": "Choose your pickup and destination from places people actually use, like Fajuyi Park, Oja Oba, Okesa, Adebayo and Ajilosun, and see the price straight away.\n\nEvery driver is checked by EkiMove before their first trip. When your driver arrives, check the plate, then give them your 4-digit pickup PIN. You can share your trip live with family and press SOS if anything feels wrong.\n\nPay by bank transfer into your own EkiMove account number, by card, or by transfer. No cash changes hands.",
       "published": true
     },
     {
       "slug": "eksu-iworoko",
       "title": "Rides to and from EKSU and Iworoko | EkiMove",
-      "description": "Okada and car rides between EKSU, Iworoko, Osekita, Phase 2 and Ado-Ekiti town. Fixed fares before you book, verified drivers, cashless payment.",
+      "description": "Car rides between EKSU, Iworoko, Osekita, Phase 2 and Ado-Ekiti town. Fixed fares before you book, verified drivers, cashless payment.",
       "heading": "Rides to and from EKSU and Iworoko",
       "intro": "Made for EKSU students and staff: quick rides between campus, the hostels and town.",
       "body": "Book a ride from EKSU Main Gate, the hostels, Osekita, Phase 2 or Iworoko to anywhere in Ado-Ekiti, and see the fixed fare before you confirm.\n\nRiding late or alone? Share your trip live with a friend, check the plate and use your pickup PIN, so you only ever get on with the right driver.\n\nNeed to move your things at the start or end of a session? Book a van or bus on Move a load, or send a package across town.",

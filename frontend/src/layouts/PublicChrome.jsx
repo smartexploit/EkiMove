@@ -89,7 +89,7 @@ export function PublicFooter() {
         <div className="footer-grid">
           <div className="footer-col" style={{ maxWidth: 320 }}>
             <Logo reversed size={36} />
-            <p>Local transport for Ekiti, starting in Ado-Ekiti.</p>
+            <p>Rides, car hire, travel and moving. Starting in Ekiti, and going further.</p>
           </div>
 
           <nav className="footer-col" aria-label="Ride">
@@ -128,14 +128,14 @@ export function PublicFooter() {
             <h2 className="footer-heading">Support</h2>
             <SupportContacts
               linkClassName="contact-link"
-              fallback={<p>Support channels are coming soon.</p>}
+              fallback={<p><a className="contact-link" href="tel:+2349137486405">0913 748 6405</a><br /><a className="contact-link" href="mailto:hello@ekimove.com.ng">hello@ekimove.com.ng</a></p>}
             />
           </div>
         </div>
 
         <div className="footer-base">
           <span>© {new Date().getFullYear()} EkiMove. Ekiti, on the move.</span>
-          <span>Cashless rides: pay with Paystack.</span>
+          <span>Cashless: pay by bank transfer or Paystack.</span>
         </div>
       </div>
     </footer>

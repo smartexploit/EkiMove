@@ -16,6 +16,7 @@ import { bookingStops, isPin, pinOf, pinValue } from '../../utils/stops.js'
 import Select from '../../components/ui/Select.jsx'
 import useBookingRules from '../../hooks/useBookingRules.js'
 import WhenPicker from '../../components/booking/WhenPicker.jsx'
+import { pickupLimits } from '../../utils/schedule.js'
 import PromoField from '../../components/booking/PromoField.jsx'
 import { SavedPlacesBar } from '../../components/booking/SavedPlaces.jsx'
 import { getMyPromos, listSavedPlaces } from '../../services/promoService.js'
@@ -58,7 +59,8 @@ export default function BookRidePage() {
   const [message, setMessage] = useState('')
   const [ride, setRide] = useState(null)
   const [submitting, setSubmitting] = useState(false)
-  const [pickupTime, setPickupTime] = useState(null)
+  // The home page's "Later" button opens this with ?when=later.
+  const [pickupTime, setPickupTime] = useState(() => (searchParams.get('when') === 'later' ? pickupLimits().suggested : null))
   const [pickupNote, setPickupNote] = useState('')
   const [promo, setPromo] = useState(null)
   const [saved, setSaved] = useState([])
