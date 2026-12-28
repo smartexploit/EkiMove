@@ -146,6 +146,18 @@ def client():
         settings.jwt_secret_key = previous_secret
 
 @pytest.fixture(autouse=True)
+def fresh_fare_caches():
+    """Each test has its own database, so forget fares cached by the last one."""
+    from app import atona_tools
+    from app.anchor_fares import clear_anchor_cache
+
+    clear_anchor_cache()
+    atona_tools.clear_facts_cache()
+    yield
+    clear_anchor_cache()
+
+
+@pytest.fixture(autouse=True)
 def signup_with_either_contact(monkeypatch):
     """Most tests sign up with just a phone or just an email."""
     monkeypatch.setattr(settings, "signup_needs_phone_and_email", False)
@@ -10737,3 +10749,26 @@ def test_super_admin_can_announce_to_everyone_or_one_group(client, quiet_messagi
     with session_for(client) as db:
         assert db.scalar(select(func.count()).select_from(AuditLog)
                          .where(AuditLog.action == "announcement_sent")) == 2
+
+
+def test_hand_set_fares_are_cached_until_something_changes(client):
+    from app import anchor_fares
+
+    _area_id, places, _manual = _calc_area(client)  # has a hand-set A → B car fare
+    a, b = places[0], places[1]
+    with session_for(client) as db:
+        first = anchor_fares.load_anchors(db, 1.3)
+        assert anchor_fares.load_anchors(db, 1.3) is first  # nothing changed: no reload
+        fare = db.scalar(select(PlaceFare).where(PlaceFare.origin_place_id == a,
+                                                 PlaceFare.destination_place_id == b,
+                                                 PlaceFare.vehicle_type == "car"))
+        fare.base_amount = Decimal("2500.00")
+        db.commit()
+        changed = anchor_fares.load_anchors(db, 1.3)
+        assert changed is not first
+        amounts = {(x.origin_id, x.destination_id): x.amount for x in changed["car"]}
+        assert amounts[(a, b)] == Decimal("2500.00")
+        place = db.get(Place, a)
+        place.latitude = place.latitude + 0.01
+        db.commit()
+        assert anchor_fares.load_anchors(db, 1.3) is not changed  # a moved pin reloads too

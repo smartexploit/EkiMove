@@ -19,12 +19,18 @@ import math
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal
 
-from sqlalchemy import select
+from sqlalchemy import case, func, select, true
 from sqlalchemy.orm import Session
 
 from app.models import Place, PlaceDistance, PlaceFare
 
 MAX_FACTOR, MIN_FACTOR = 2.0, 0.5
+
+
+@dataclass(frozen=True)
+class _Stored:
+    meters: int
+    source: str
 
 
 @dataclass(frozen=True)
@@ -57,17 +63,53 @@ def formula_raw(vehicle: dict, meters: float) -> Decimal:
                Decimal(vehicle["minimum"]))
 
 
+# Pricing a pin or street needs every hand-set fare and the road distances
+# between their places. Loading those for every price check moved megabytes
+# per booking, so they are kept in memory and rebuilt only when a one-row
+# fingerprint of the fares, places and distances changes.
+_ANCHOR_CACHE: dict = {"key": None, "anchors": {}}
+
+
+def _fingerprint(db: Session) -> tuple:
+    fares = select(func.count(), func.max(PlaceFare.id), func.max(PlaceFare.updated_at),
+                   func.sum(PlaceFare.base_amount * PlaceFare.vehicle_multiplier),
+                   func.sum(case((PlaceFare.is_active.is_(True), 1), else_=0))).where(
+        PlaceFare.pricing_source == "manual")
+    places = select(func.count(), func.max(Place.updated_at), func.sum(Place.latitude + Place.longitude),
+                    func.sum(case((Place.status == "active", 1), else_=0)))
+    distances = select(func.count(), func.max(PlaceDistance.computed_at), func.sum(PlaceDistance.meters))
+    f, p, d = fares.subquery(), places.subquery(), distances.subquery()
+    row = db.execute(select(f, p, d).select_from(f).join(p, true()).join(d, true())).one()
+    return tuple(str(v) for v in row)
+
+
+def clear_anchor_cache() -> None:
+    _ANCHOR_CACHE.update(key=None, anchors={})
+
+
 def load_anchors(db: Session, road_factor: float) -> dict[str, list[Anchor]]:
     """Hand-set fares between pinned places, by vehicle type. A route set in
     one direction also serves the other, unless that one is set too."""
+    key = (road_factor, _fingerprint(db))
+    if _ANCHOR_CACHE["key"] == key:
+        return _ANCHOR_CACHE["anchors"]
+    anchors = _build_anchors(db, road_factor)
+    _ANCHOR_CACHE.update(key=key, anchors=anchors)
+    return anchors
+
+
+def _build_anchors(db: Session, road_factor: float) -> dict[str, list[Anchor]]:
     fares = db.scalars(select(PlaceFare).where(PlaceFare.pricing_source == "manual")).all()
     if not fares:
         return {}
     ids = {f.origin_place_id for f in fares} | {f.destination_place_id for f in fares}
     places = {p.id: p for p in db.scalars(select(Place).where(Place.id.in_(ids), Place.status == "active"))
               if p.latitude is not None and p.longitude is not None}
-    stored = {(d.origin_place_id, d.destination_place_id): d for d in db.scalars(
-        select(PlaceDistance).where(PlaceDistance.origin_place_id.in_(ids)))}
+    # Only distances between the fares' own places, and only the columns used.
+    stored = {(o, d): _Stored(m, src) for o, d, m, src in db.execute(
+        select(PlaceDistance.origin_place_id, PlaceDistance.destination_place_id,
+               PlaceDistance.meters, PlaceDistance.source)
+        .where(PlaceDistance.origin_place_id.in_(ids), PlaceDistance.destination_place_id.in_(ids)))}
     out: dict[str, list[Anchor]] = {}
     keys = {(f.origin_place_id, f.destination_place_id, f.vehicle_type) for f in fares}
     for fare in fares:
