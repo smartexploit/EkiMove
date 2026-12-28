@@ -36,7 +36,8 @@ export default function AlertsPrompt({ role }) {
     }
   }, [])
 
-  if (state === 'checking' || state === 'hidden') return null
+  // The profile page has its own notifications section.
+  if (state === 'checking' || state === 'hidden' || window.location.pathname.startsWith('/profile')) return null
 
   const hide = () => {
     try {

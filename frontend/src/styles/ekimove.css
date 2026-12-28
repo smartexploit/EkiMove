@@ -5899,3 +5899,30 @@ html:has(.hx), body:has(.hx) { background: #0b2a21; }
 .dash-invite svg:first-child { color: var(--gold-700); flex: 0 0 auto; }
 .dash-invite span { flex: 1; }
 .dash-invite strong { color: var(--ink); }
+
+/* Call and Message the driver side by side */
+.trip-contact { flex-wrap: nowrap; }
+.trip-contact:has(> .trip-chat) { flex-wrap: wrap; }
+.trip-contact > :not(.trip-chat) { flex: 1 1 0; min-width: 0; }
+.trip-contact > :not(.trip-chat) .btn,
+.trip-contact > .btn { width: 100%; justify-content: center; white-space: nowrap; }
+
+/* Profile: less-used settings folded away */
+.profile-more { grid-column: 1 / -1; }
+.profile-more > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px;
+  border-radius: var(--radius);
+  background: var(--white);
+  cursor: pointer;
+  list-style: none;
+}
+.profile-more > summary::-webkit-details-marker { display: none; }
+.profile-more > summary > span { display: flex; flex-direction: column; gap: 2px; }
+.profile-more[open] > summary { margin-bottom: 12px; }
+.profile-more[open] > summary svg { transform: rotate(180deg); }
+.profile-more > .stack { display: grid; gap: 16px; }
+@media (min-width: 900px) { .profile-more > .stack { grid-template-columns: 1fr 1fr; align-items: start; } }

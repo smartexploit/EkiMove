@@ -1269,12 +1269,14 @@ export default function TravelPage() {
   }, [live, load])
 
   const shown = departures.list.filter((d) => !destination || d.destination === destination)
-  const current = tickets.list.filter((t) => ['awaiting_payment', 'reserved', 'paid'].includes(t.status))
-  const past = tickets.list.filter((t) => !['awaiting_payment', 'reserved', 'paid'].includes(t.status)).slice(0, 5)
+  // Car-by-the-hour bookings live on the hire page and My rides, not here.
+  const seats = tickets.list.filter((t) => !t.departure?.hire_hours)
+  const current = seats.filter((t) => ['awaiting_payment', 'reserved', 'paid'].includes(t.status))
+  const past = seats.filter((t) => !['awaiting_payment', 'reserved', 'paid'].includes(t.status)).slice(0, 5)
 
   return (
-    <AppShell title="Holiday travel"
-      description="Book a seat home for the holidays with a verified EkiMove driver. Pay in full or a deposit, and get your ticket by email.">
+    <AppShell title="Travel"
+      description="Book a seat or the whole car to other cities, with a verified EkiMove driver. Your ticket comes by email.">
       <div className="stack stack-lg">
         <Alert tone="error">{error}</Alert>
         <Alert tone="info">{notice}</Alert>
@@ -1306,7 +1308,7 @@ export default function TravelPage() {
           {departures.loaded && shown.length === 0 && (
             <div className="card empty">
               <span className="empty-icon"><Car size={28} aria-hidden="true" /></span>
-              <p className="muted">No trips are open for booking yet. Check back soon: new dates are added for the holidays.</p>
+              <p className="muted">No trips are open for booking yet. Check back soon for new dates.</p>
             </div>
           )}
           {shown.map((d) => (

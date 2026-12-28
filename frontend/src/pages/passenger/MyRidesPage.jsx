@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Plus, RefreshCw, Route } from 'lucide-react'
+import { Plus, Route } from 'lucide-react'
 import AppShell from '../../layouts/AppShell.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import StatusBadge from '../../components/ui/StatusBadge.jsx'
@@ -267,20 +267,11 @@ export default function MyRidesPage() {
   return (
     <AppShell
       title="My rides"
-      description="Live rides update every 10 seconds while this page is open."
+      description="Your trips, live and past. A live trip updates by itself."
       actions={
-        <>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => setRefreshKey((value) => value + 1)}
-          >
-            <RefreshCw size={16} aria-hidden="true" /> Refresh
-          </button>
-          <Link className="btn btn-primary btn-sm" to="/book-ride">
-            <Plus size={16} aria-hidden="true" /> New ride
-          </Link>
-        </>
+        <Link className="btn btn-primary btn-sm" to="/book-ride">
+          <Plus size={16} aria-hidden="true" /> New ride
+        </Link>
       }
     >
       {loading && (

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { Link, useOutletContext } from 'react-router-dom'
-import { KeyRound, ShieldCheck, UserRound } from 'lucide-react'
+import { Link } from 'react-router-dom'
+import { ChevronDown, KeyRound, ShieldCheck } from 'lucide-react'
 import AppShell from '../../layouts/AppShell.jsx'
 import Alert from '../../components/ui/Alert.jsx'
 import StatusBadge from '../../components/ui/StatusBadge.jsx'
@@ -123,7 +123,6 @@ function PasswordForm({ profile }) {
 }
 
 export default function ProfilePage() {
-  const { user } = useOutletContext()
   const [profile, setProfile] = useState(null)
   const [error, setError] = useState('')
 
@@ -195,10 +194,18 @@ export default function ProfilePage() {
             <DetailsForm key={profile.id} profile={profile} onSaved={setProfile} />
             <ContactCard profile={profile} onSaved={setProfile}
               onReload={() => getProfile().then(setProfile).catch(() => {})} />
-            {profile.role === 'passenger' && <VerificationCard />}
-          </div>
-          <div className="stack">
             <NotificationsCard role={profile.role} />
+          </div>
+          <details className="profile-more">
+            <summary>
+              <span>
+                <strong>{profile.role === 'passenger' ? 'ID, emergency contact, password and data' : 'Emergency contact, password and data'}</strong>
+                <span className="muted small">Tap to open</span>
+              </span>
+              <ChevronDown size={20} aria-hidden="true" />
+            </summary>
+          <div className="stack">
+            {profile.role === 'passenger' && <VerificationCard />}
             <EmergencyContactCard initial={profile.emergency_contact} />
             <PasswordForm profile={profile} />
             <section className="card stack stack-sm" aria-labelledby="privacy-title">
@@ -220,13 +227,8 @@ export default function ProfilePage() {
             </section>
             <DataRightsCard profile={profile}
               onChanged={(status) => setProfile((current) => ({ ...current, ...status }))} />
-            {user?.role === 'passenger' && (
-              <Link className="card row" to="/my-rides" style={{ gap: 10, textDecoration: 'none', color: 'inherit' }}>
-                <span className="instant-icon" aria-hidden="true"><UserRound size={20} /></span>
-                <span className="section-title">Your rides and receipts</span>
-              </Link>
-            )}
           </div>
+          </details>
         </div>
       )}
     </AppShell>

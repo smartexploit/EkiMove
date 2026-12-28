@@ -363,7 +363,7 @@ export default function BookRidePage() {
 
           <Alert tone="warning">
             Your ride isn't confirmed yet, and nothing has been paid. You'll pay
-            in the app with Paystack (card, bank transfer or USSD) once a driver is assigned.
+            in the app, by bank transfer or Paystack, once a driver is assigned.
           </Alert>
 
           <div className="row">
@@ -554,8 +554,7 @@ export default function BookRidePage() {
 
             <p className="row muted small" style={{ flexWrap: 'nowrap', alignItems: 'flex-start' }}>
               <Wallet size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
-              You'll pay in the app with Paystack (card, bank transfer or USSD) after a
-              driver is assigned. Cash isn't accepted.
+              Pay in the app once a driver is assigned: bank transfer or Paystack. No cash.
             </p>
 
             <div className="bottom-bar">
@@ -585,15 +584,10 @@ export default function BookRidePage() {
           </div>
         </form>
       )}
-      <Link to="/hire" className="card row row-between travel-promo" style={{ marginTop: 16 }}>
-        <span className="row" style={{ gap: 12, flexWrap: 'nowrap' }}>
-          <span className="instant-icon" aria-hidden="true"><Clock size={20} /></span>
-          <span className="stack stack-sm">
-            <strong>Need a car for a few hours, or going somewhere not listed?</strong>
-            <span className="muted small">Book a car and driver by the hour, or message a trusted driver about any place in Ekiti.</span>
-          </span>
-        </span>
-        <ArrowRight size={20} aria-hidden="true" />
+      <Link to="/hire" className="dash-invite" style={{ marginTop: 16 }}>
+        <Clock size={18} aria-hidden="true" />
+        <span><strong>Need a car for a few hours?</strong> Book one with a driver, to any town in Ekiti.</span>
+        <ArrowRight size={18} aria-hidden="true" />
       </Link>
       {dropping && (
         <DropPinSheet

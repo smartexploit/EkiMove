@@ -200,30 +200,9 @@ export default function HirePage() {
 
   return (
     <AppShell title="Car by the hour"
-      description="A car and a verified EkiMove driver for as long as you need, anywhere in Ekiti: errands, events, visits, office runs. One price, paid in the app. EkiMove holds your money until the hire ends.">
+      description="A car and a verified driver for 1 hour to a full day, anywhere in Ekiti. One price, paid in the app.">
       <div className="stack stack-lg">
       <Alert tone="success">{notice}</Alert>
-
-      {current.length > 0 && (
-        <section className="stack" aria-labelledby="my-hires-title">
-          <h2 id="my-hires-title" className="section-title">Your hires</h2>
-          {current.map((h) => (
-            <div key={h.id} className="stack stack-sm">
-              <HireStatus hire={h.hire} ticket={h} />
-              <TicketCard ticket={h} payment={payment} onChanged={load} />
-              {h.hire?.driver && <DriverContact hire={h.hire} />}
-              <AddTime ticket={h} rate={options?.hourly_rate} onAdded={load} />
-            </div>
-          ))}
-        </section>
-      )}
-
-      {rides.length > 0 && (
-        <section className="stack" aria-labelledby="my-rides-title">
-          <h2 id="my-rides-title" className="section-title">Your car rides</h2>
-          {rides.map((t) => <TicketCard key={t.id} ticket={t} payment={payment} onChanged={load} />)}
-        </section>
-      )}
 
       {options && !options.enabled && (
         <Alert tone="info">Car by the hour isn’t available right now. Please check back soon, or call EkiMove.</Alert>
@@ -274,15 +253,34 @@ export default function HirePage() {
               <div className="door-total"><dt>Total</dt><dd>{naira(price.total)}</dd></div>
             </dl>
           )}
-          <p className="muted small">Book now and pay later: the app sends your hire to a free driver, who has
-            {' '}{options.accept_minutes} minutes to accept. Once a driver accepts, you pay with Paystack (card, transfer
-            or USSD) and can call or chat with them. Cancel up to {options.refund_cutoff_hours} hours before the start
-            for a full refund.</p>
+          <p className="muted small">Book now, pay once a driver accepts (within {options.accept_minutes} minutes).
+            Cancel up to {options.refund_cutoff_hours} hours before the start for a full refund.</p>
           <Alert tone="error">{error}</Alert>
           <button type="submit" className="btn btn-primary btn-block" disabled={busy || !price}>
             {busy ? 'Booking…' : price ? `Book for ${naira(price.total)} (pay later)` : 'Drop your pickup pin to see the price'}
           </button>
         </form>
+      )}
+
+      {current.length > 0 && (
+        <section className="stack" aria-labelledby="my-hires-title">
+          <h2 id="my-hires-title" className="section-title">Your hires</h2>
+          {current.map((h) => (
+            <div key={h.id} className="stack stack-sm">
+              <HireStatus hire={h.hire} ticket={h} />
+              <TicketCard ticket={h} payment={payment} onChanged={load} />
+              {h.hire?.driver && <DriverContact hire={h.hire} />}
+              <AddTime ticket={h} rate={options?.hourly_rate} onAdded={load} />
+            </div>
+          ))}
+        </section>
+      )}
+
+      {rides.length > 0 && (
+        <section className="stack" aria-labelledby="my-rides-title">
+          <h2 id="my-rides-title" className="section-title">Your car rides</h2>
+          {rides.map((t) => <TicketCard key={t.id} ticket={t} payment={payment} onChanged={load} />)}
+        </section>
       )}
 
       <MessageDriver kind="ride" user={user} company={null} onBooked={() => { load(); window.scrollTo({ top: 0, behavior: 'smooth' }) }} />
