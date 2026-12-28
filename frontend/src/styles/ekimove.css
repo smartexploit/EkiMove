@@ -5927,3 +5927,89 @@ html:has(.hx), body:has(.hx) { background: #0b2a21; }
 .profile-more[open] > summary svg { transform: rotate(180deg); }
 .profile-more > .stack { display: grid; gap: 16px; }
 @media (min-width: 900px) { .profile-more > .stack { grid-template-columns: 1fr 1fr; align-items: start; } }
+
+
+/* Home page, lower half: calmer type, phones on soft colour panels,
+   compact safety cards, a tidy driver card and a smaller footer. */
+.hx-eyebrow { margin: 0 0 10px; font-size: 13px; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--laterite-600); }
+.hx-feature { padding: 56px 0 0; background: var(--white); overflow: hidden; }
+.hx-feature-alt { background: var(--white); }
+.hx-feature-inner { gap: 28px; }
+.hx-feature-copy h2 { font-size: clamp(30px, 6vw, 52px); letter-spacing: -0.02em; line-height: 1.05; }
+.hx-feature-copy p:not(.hx-eyebrow) { margin-top: 12px; font-size: clamp(16px, 2.4vw, 19px); }
+.hx-link { margin-top: 16px; font-size: 16px; }
+.hx-stage {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  height: 380px;
+  padding-top: 36px;
+  border-radius: 28px 28px 0 0;
+  overflow: hidden;
+  background: radial-gradient(120% 90% at 50% 0%, #dcefe5 0%, #eef6f1 55%, #f6f9f7 100%);
+}
+.hx-feature-alt .hx-stage { background: radial-gradient(120% 90% at 50% 0%, #fbe7c6 0%, #fbf1e1 55%, #fcf8f1 100%); }
+.hx-stage::before {
+  content: '';
+  position: absolute;
+  width: 260px; height: 260px; top: 70px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.6);
+}
+.hx-stage .hx-phone {
+  position: relative;
+  width: 230px;
+  height: max-content;
+  padding: 7px;
+  border-radius: 38px;
+  box-shadow: 0 24px 50px rgba(14, 40, 30, 0.22);
+}
+.hx-stage .hx-phone img { border-radius: 31px; }
+@media (min-width: 860px) {
+  .hx-feature { padding: 72px 0; }
+  .hx-stage { height: 520px; border-radius: 32px; padding-top: 48px; }
+  .hx-stage::before { width: 360px; height: 360px; top: 90px; }
+  .hx-stage .hx-phone { width: 270px; }
+}
+
+.hx-trust { margin-top: 0; padding: 56px 0; }
+.hx-trust .hx-eyebrow { color: var(--gold-500); }
+.hx-trust-title { margin: 0 0 24px; font-size: clamp(28px, 5vw, 40px); font-weight: 800; letter-spacing: -0.02em; color: var(--white); }
+.hx-trust-grid { gap: 12px; }
+.hx-trust-card {
+  display: flex; gap: 14px; align-items: flex-start;
+  padding: 18px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+.hx-trust-card > span {
+  flex: none; display: grid; place-items: center;
+  width: 42px; height: 42px; border-radius: 12px;
+  background: rgba(240, 180, 41, 0.14);
+}
+.hx-trust h3 { margin: 0 0 4px; font-size: 17px; }
+.hx-trust p { font-size: 14.5px; line-height: 1.45; }
+
+.hx-install { margin: 24px auto 0; width: min(100% - 32px, 1120px); }
+.hx-drive { padding: 24px 0 48px; }
+.hx-drive-inner { padding: 28px 24px; border-radius: 24px; gap: 22px; background: linear-gradient(135deg, var(--laterite-600), #9c3a1f); }
+.hx-drive .hx-eyebrow { color: rgba(255, 255, 255, 0.75); }
+.hx-drive h2 { font-size: clamp(28px, 5vw, 40px); letter-spacing: -0.02em; }
+.hx-drive p:not(.hx-eyebrow) { font-size: 16px; }
+.hx-drive-facts { display: flex; flex-wrap: wrap; gap: 8px; margin: 16px 0 0; padding: 0; list-style: none; }
+.hx-drive-facts li { padding: 6px 12px; border-radius: 999px; background: rgba(255, 255, 255, 0.16); font-size: 13.5px; font-weight: 700; }
+@media (max-width: 640px) { .hx-drive .btn { width: 100%; justify-content: center; } }
+
+/* Footer: smaller text and a two-column link grid on phones. */
+.site-footer { font-size: 15px; }
+.site-footer p { margin: 0; line-height: 1.5; }
+@media (max-width: 760px) {
+  .footer-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 28px 20px; padding: 40px 0 28px; }
+  .footer-grid > .footer-col:first-child { grid-column: 1 / -1; }
+  .footer-col { min-width: 0; gap: 2px; }
+  .footer-heading { margin: 0 0 4px; font-size: 12px; }
+  .site-footer a { font-size: 14.5px; min-height: 36px; }
+  .footer-base { flex-direction: column; gap: 4px; font-size: 13px; }
+}
+@media (max-width: 640px) { .hx-drive-inner { margin-inline: 16px; } }
