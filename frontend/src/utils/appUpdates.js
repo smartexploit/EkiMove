@@ -4,28 +4,29 @@
  * background and is switched to at a safe moment:
  * - straight away if the page was only just opened, or it's a reading page (home, fares, FAQ,
  *   policies, area pages), where nothing typed can be lost;
- * - otherwise a small "New version ready" bar offers a refresh, and it also happens by itself
- *   the next time the person comes back to the app.
+ * - otherwise quietly, with no message: the next time the person moves to another page, or
+ *   leaves the app and comes back.
  * It checks for a new version whenever the app comes back to the screen, and every 30 minutes.
  */
-export const UPDATE_READY_EVENT = 'ekimove:update-ready'
 const JUST_OPENED_MS = 15000
 const READING_PAGES = [/^\/$/, /^\/fares\/?$/, /^\/faq\/?$/, /^\/policies\/?/, /^\/areas\//]
 
-export function reloadForUpdate() {
-  window.location.reload()
+let pending = false
+
+/** Called on every page change: switches to a waiting new version, if there is one. */
+export function applyPendingUpdate() {
+  if (pending) window.location.reload()
 }
 
 export function keepAppUpdated() {
   if (!('serviceWorker' in navigator)) return
   const hadController = Boolean(navigator.serviceWorker.controller)
   const openedAt = Date.now()
-  let pending = false
   let reloading = false
   const reload = () => {
     if (reloading) return
     reloading = true
-    reloadForUpdate()
+    window.location.reload()
   }
   navigator.serviceWorker.addEventListener('controllerchange', () => {
     if (!hadController) return // first install, nothing to refresh
@@ -35,15 +36,13 @@ export function keepAppUpdated() {
       return
     }
     pending = true
-    window.dispatchEvent(new Event(UPDATE_READY_EVENT))
   })
   const check = () => {
     navigator.serviceWorker.getRegistration().then((reg) => reg?.update()).catch(() => {})
   }
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'visible') return
-    if (pending) reload()
-    else check()
+    if (pending) reload() // leaving or coming back to the app
+    else if (document.visibilityState === 'visible') check()
   })
   window.setInterval(check, 30 * 60 * 1000)
 }

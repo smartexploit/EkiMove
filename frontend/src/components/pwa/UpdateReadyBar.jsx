@@ -1,23 +1,10 @@
-import { useEffect, useState } from 'react'
-import { RefreshCw } from 'lucide-react'
-import { UPDATE_READY_EVENT, reloadForUpdate } from '../../utils/appUpdates.js'
+import { useEffect } from 'react'
+import { useLocation } from 'react-router-dom'
+import { applyPendingUpdate } from '../../utils/appUpdates.js'
 
-/** "A new version of EkiMove is ready" with a refresh button, shown after a release. */
+/** Shows nothing. When a new version is waiting, switches to it as the person moves to another page. */
 export default function UpdateReadyBar() {
-  const [ready, setReady] = useState(false)
-  useEffect(() => {
-    const show = () => setReady(true)
-    window.addEventListener(UPDATE_READY_EVENT, show)
-    return () => window.removeEventListener(UPDATE_READY_EVENT, show)
-  }, [])
-  if (!ready) return null
-  return (
-    <div className="update-bar" role="status">
-      <span>A new version of EkiMove is ready.</span>
-      <button type="button" className="btn btn-sm" onClick={reloadForUpdate}>
-        <RefreshCw size={16} aria-hidden="true" /> Refresh
-      </button>
-      <button type="button" className="update-bar-later" onClick={() => setReady(false)}>Later</button>
-    </div>
-  )
+  const { pathname } = useLocation()
+  useEffect(() => { applyPendingUpdate() }, [pathname])
+  return null
 }
