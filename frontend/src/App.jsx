@@ -9,6 +9,7 @@ import MyRidesPage from './pages/passenger/MyRidesPage.jsx'
 import PaymentsPage from './pages/passenger/PaymentsPage.jsx'
 import ProtectedRoute from './routes/ProtectedRoute.jsx'
 import UpdateReadyBar from './components/pwa/UpdateReadyBar.jsx'
+import FormProblemBar from './components/FormProblemBar.jsx'
 import OfflineBanner from './components/pwa/OfflineBanner.jsx'
 import PageMeta from './components/PageMeta.jsx'
 import { CallProvider } from './components/calls/CallManager.jsx'
@@ -73,6 +74,7 @@ export default function App() {
     <CallProvider>
       <OfflineBanner />
       <UpdateReadyBar />
+      <FormProblemBar />
       <PageMeta />
       <Suspense fallback={loading}>
       <Routes>

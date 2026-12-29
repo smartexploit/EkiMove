@@ -19,13 +19,11 @@ const ADO_EKITI = { latitude: 7.6233, longitude: 5.2214 }
 
 /** The earliest start, in Nigerian time, as a datetime-local value. */
 function localMin(hours) {
-  // Rounded up to the next quarter hour: a 15-minute time box counts its steps from this value,
-  // so an odd minute here would make ordinary times like 10:00 invalid.
-  const quarter = 15 * 60 * 1000
+  // The earliest pickup, in Nigerian time, as a value for a datetime-local box.
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
     hourCycle: 'h23',
-  }).formatToParts(new Date(Math.ceil((Date.now() + hours * 3600 * 1000 + quarter) / quarter) * quarter))
+  }).formatToParts(new Date(Date.now() + hours * 3600 * 1000 + 60 * 1000))
   const get = (type) => parts.find((p) => p.type === type)?.value
   return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`
 }
@@ -177,6 +175,10 @@ export default function HirePage() {
   async function submit(event) {
     event.preventDefault()
     if (!pin) { setError('Drop your pickup pin on the map first.'); return }
+    if (!when) { setError('Choose when the driver should pick you up.'); return }
+    if (when < localMin(options.min_notice_hours)) {
+      setError(`Choose a pickup time at least ${options.min_notice_hours} hours from now.`); return
+    }
     setBusy(true)
     setError('')
     try {
@@ -227,7 +229,7 @@ export default function HirePage() {
           </fieldset>
 
           <label className="field"><span className="field-label">When should the driver pick you up? (Nigerian time)</span>
-            <input className="input" type="datetime-local" required step={900} min={localMin(options.min_notice_hours)}
+            <input className="input" type="datetime-local" required min={localMin(options.min_notice_hours)}
               value={when} onChange={(e) => setWhen(e.target.value)} />
             <span className="field-hint">At least {options.min_notice_hours} hours from now.</span></label>
 
@@ -247,10 +249,10 @@ export default function HirePage() {
             <input className="input" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></label>
 
           {price && (
-            <dl className="door-quote">
+            <dl className="door-quote quote-lines">
               <div><dt>{hours === options.full_day_hours ? 'Full day' : hours === 1 ? '1 hour' : `${hours} hours`}</dt><dd>{naira(price.hire_price)}</dd></div>
               {Number(price.pickup_fee) > 0 && <div><dt>Pickup outside Ado-Ekiti</dt><dd>{naira(price.pickup_fee)}</dd></div>}
-              <div className="door-total"><dt>Total</dt><dd>{naira(price.total)}</dd></div>
+              <div className="quote-total"><dt>Total</dt><dd>{naira(price.total)}</dd></div>
             </dl>
           )}
           <p className="muted small">Book now, pay once a driver accepts (within {options.accept_minutes} minutes).

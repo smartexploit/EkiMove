@@ -840,8 +840,7 @@ export function TicketCard({ ticket, payment, onChanged }) {
 
 /** Hours from now, in Nigerian time, as the value of a datetime-local input (times are always Nigerian time). */
 function localMin(hours) {
-  // Rounded up to the next quarter hour: a 15-minute time box counts its steps from this value,
-  // so an odd minute here would make ordinary times like 10:00 invalid.
+  // Rounded up to the next quarter hour, so the earliest time offered is a tidy one.
   const quarter = 15 * 60 * 1000
   const parts = new Intl.DateTimeFormat('en-CA', {
     timeZone: 'Africa/Lagos', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
@@ -898,7 +897,7 @@ function PrivateHire({ user, company, onBooked }) {
       {route && (
         <label className="field">
           <span className="field-label">When do you want to leave? (Nigerian time)</span>
-          <input className="input" type="datetime-local" min={localMin(minNotice)} step={900} value={when}
+          <input className="input" type="datetime-local" min={localMin(minNotice)} value={when}
             onChange={(event) => setWhen(event.target.value)} />
         </label>
       )}
@@ -1190,7 +1189,7 @@ export function MessageDriver({ user, company, onBooked, kind = 'travel' }) {
               : ['Akure', 'Ibadan', 'Lagos', 'Osogbo', 'Ilorin', 'Abuja', 'Ikere-Ekiti', 'Ijero-Ekiti']).map((c) => <option key={c} value={c} />)}</datalist>
           </label>
           <label className="field"><span className="field-label">When do you want to leave? (Nigerian time)</span>
-            <input className="input" type="datetime-local" required min={localMin(1)} step={900} value={form.when}
+            <input className="input" type="datetime-local" required min={localMin(1)} value={form.when}
               onChange={(e) => setForm((f) => ({ ...f, when: e.target.value }))} /></label>
           <label className="field"><span className="field-label">How many people?</span>
             <select className="select" value={form.seats} onChange={(e) => setForm((f) => ({ ...f, seats: e.target.value }))}>

@@ -267,7 +267,7 @@ function PrivateRequestCard({ request, onChanged }) {
       {offering && (
         <form className="stack stack-sm offer-box" onSubmit={offer}>
           <label className="field"><span className="field-label">Date and time (Nigerian time)</span>
-            <input className="input" type="datetime-local" required min={nigeriaInput(request.kind === 'ride' ? 1 : 3)} step={900} value={form.when}
+            <input className="input" type="datetime-local" required min={nigeriaInput(request.kind === 'ride' ? 1 : 3)} value={form.when}
               onChange={(e) => setForm((f) => ({ ...f, when: e.target.value }))} /></label>
           <label className="field"><span className="field-label">Price for the whole car (₦)</span>
             <input className="input" type="number" min="1" step="500" required value={form.price}
