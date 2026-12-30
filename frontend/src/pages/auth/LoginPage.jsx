@@ -64,7 +64,7 @@ export default function LoginPage() {
       title="Welcome back."
       intro="Your next journey around Ekiti starts here."
       heading="Sign in"
-      subheading="Use the phone number or email and the password on your EkiMove account."
+      subheading="Use the phone number or email on your account."
     >
       {new URLSearchParams(location.search).get('reason') === 'timeout' && (
         <Alert tone="info">
@@ -122,8 +122,7 @@ export default function LoginPage() {
 
         <label className="check-row">
           <input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} />
-          <span>Keep me signed in on this phone <span className="muted small">(you’ll only need your password or a
-            PIN to get back in)</span></span>
+          <span>Keep me signed in on this phone</span>
         </label>
 
         <Alert tone="error">{error}</Alert>
@@ -133,15 +132,14 @@ export default function LoginPage() {
         </button>
       </form>
 
-      <p className="auth-switch">
-        New to EkiMove?{' '}
-        <Link to="/register" state={location.state}>
-          Create an account
+      <div className="auth-more">
+        <Link className="auth-more-link" to="/register" state={location.state}>
+          <span>New to EkiMove?</span><strong>Create account</strong>
         </Link>
-      </p>
-      <p className="auth-switch">
-        Want to drive? <Link to="/driver/apply">Apply here</Link>
-      </p>
+        <Link className="auth-more-link" to="/driver/apply">
+          <span>Want to drive?</span><strong>Apply here</strong>
+        </Link>
+      </div>
     </AuthLayout>
   )
 }

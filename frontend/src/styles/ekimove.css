@@ -6023,3 +6023,31 @@ html:has(.hx), body:has(.hx) { background: #0b2a21; }
   box-shadow: 0 12px 30px rgba(0, 0, 0, 0.25);
 }
 .form-problem-bar .btn { flex: none; background: #fff; color: #7A2E17; border-color: #fff; }
+
+/* Sign-in and sign-up on phones: a short green header and the form on a white sheet
+   that rises over it, so the form starts near the top of the screen. */
+.auth-more { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.auth-more-link {
+  display: grid; gap: 2px; padding: 14px 16px; border-radius: 16px;
+  border: 1.5px solid var(--line); background: var(--white); color: inherit; text-decoration: none;
+}
+.auth-more-link span { font-size: 13.5px; color: var(--ink-500); }
+.auth-more-link strong { font-size: 15.5px; font-weight: 800; color: var(--laterite-600); }
+.auth-more-link:hover { border-color: var(--green-700); }
+@media (max-width: 880px) {
+  .auth { grid-template-rows: auto 1fr; background: linear-gradient(var(--green-800) 0 240px, var(--white) 240px); }
+  .auth-brand { padding: calc(20px + env(safe-area-inset-top)) 22px 52px; gap: 14px; }
+  .auth-brand h1 { font-size: 30px; }
+  .auth-brand p { font-size: 15px; margin-top: 2px; }
+  .auth-brand .hills { height: 64px; }
+  .auth-panel {
+    position: relative; z-index: 2; margin-top: -28px;
+    border-radius: 28px 28px 0 0; background: var(--white);
+    padding: 26px 20px calc(32px + env(safe-area-inset-bottom));
+    box-shadow: 0 -10px 30px rgba(8, 40, 30, 0.18);
+  }
+  .auth-form-wrap { gap: 18px; }
+  .auth-head h2 { font-size: 26px; }
+  .auth-head p { margin-top: 4px; font-size: 15px; }
+  .auth-panel .alert { padding: 10px 14px; font-size: 14.5px; }
+}
