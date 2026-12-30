@@ -138,7 +138,7 @@ export default function UnlockPage() {
   }
 
   return (
-    <AuthLayout title={`Welcome back, ${first}.`} intro="Your next journey around Ekiti starts here."
+    <AuthLayout title={`Welcome back, ${first}.`} intro="Rides, car hire, travel and moving, all in one app."
       heading={`Hi ${first}`}
       subheading={`Signed in on this phone as ${device.account || 'your account'}. ${mode === 'pin'
         ? 'Enter your PIN to continue.' : 'Enter your password to continue.'}`}>

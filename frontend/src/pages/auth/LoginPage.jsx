@@ -62,7 +62,7 @@ export default function LoginPage() {
   return (
     <AuthLayout
       title="Welcome back."
-      intro="Your next journey around Ekiti starts here."
+      intro="Rides, car hire, travel and moving, all in one app."
       heading="Sign in"
       subheading="Use the phone number or email on your account."
     >

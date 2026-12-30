@@ -113,7 +113,7 @@ export default function RegisterPage() {
   return (
     <AuthLayout
       title="Your next journey starts here."
-      intro="Create a passenger account to book rides around Ekiti."
+      intro="Create an account to book rides, car hire, travel and moving."
       heading="Create your account"
       subheading="A few details are all we need to get you moving."
     >
