@@ -6051,3 +6051,30 @@ html:has(.hx), body:has(.hx) { background: #0b2a21; }
   .auth-head p { margin-top: 4px; font-size: 15px; }
   .auth-panel .alert { padding: 10px 14px; font-size: 14.5px; }
 }
+
+/* Sign-in on phones: tighter, calmer fields (16px text stays, so iPhone doesn't zoom in). */
+@media (max-width: 880px) {
+  .auth-panel { padding: 22px 20px calc(28px + env(safe-area-inset-bottom)); }
+  .auth-form-wrap { gap: 14px; }
+  .auth-head h2 { font-size: 24px; letter-spacing: -0.02em; }
+  .auth-head p { font-size: 14.5px; }
+  .auth-panel .form { gap: 12px; }
+  .auth-panel .field { gap: 6px; }
+  .auth-panel .field-label { font-size: 14px; }
+  .auth-panel .field-hint { font-size: 12.5px; }
+  .auth-panel .input { min-height: 48px; padding: 10px 14px; font-size: 16px; border-radius: 12px; }
+  .auth-panel .segmented-block { padding: 4px; border-radius: 12px; }
+  .auth-panel .segmented-block button { min-height: 38px; padding: 6px 10px; font-size: 14.5px; border-radius: 9px; }
+  .auth-panel .check-row { font-size: 14.5px; gap: 10px; }
+  .auth-panel .check-row input { width: 20px; height: 20px; }
+  .auth-panel .btn-lg { min-height: 50px; font-size: 16px; border-radius: 14px; }
+  .auth-panel .alert { padding: 9px 12px; font-size: 14px; border-radius: 12px; }
+  .auth-panel .text-link.small { font-size: 14px; }
+  .auth-more { margin-top: 4px; }
+  .auth-more-link { padding: 11px 14px; border-radius: 14px; }
+  .auth-more-link span { font-size: 12.5px; }
+  .auth-more-link strong { font-size: 14.5px; }
+}
+/* The sign-in form needs no "Sign in with" title or phone hint; errors still show. */
+.auth-login #login-with { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.auth-login .field-hint:not(.field-hint-error) { display: none; }

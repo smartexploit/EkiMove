@@ -86,7 +86,7 @@ export default function LoginPage() {
         <Alert tone="success">Your password has been changed. Sign in with your new password.</Alert>
       )}
 
-      <form className="form" onSubmit={submit}>
+      <form className="form auth-login" onSubmit={submit}>
         <ContactMethodField
           idPrefix="login"
           label="Sign in with"
