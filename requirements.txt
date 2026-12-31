@@ -17,6 +17,6 @@ requests>=2.32.4,<3.0
 reportlab>=4.2,<6.0
 segno>=1.6,<2.0
 pywebpush>=2.0,<3.0
-sentry-sdk[fastapi]>=2.73.0,<3.0
+sentry-sdk[fastapi]>=2.74.0,<3.0
 
 groq>=1.7,<2
